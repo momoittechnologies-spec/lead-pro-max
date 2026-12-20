@@ -90,7 +90,7 @@ def set_active(db,user,member,active):
         if not active:
             db.execute('DELETE FROM session WHERE workspace=? AND member_id=?',(user['workspace'],member))
             db.execute('DELETE FROM assignment WHERE workspace=? AND member_id=?',(user['workspace'],member))
-            pending=db.execute("SELECT id,lead_id FROM sales_handover WHERE workspace=? AND sales_id=? AND status IN ('PENDING','ACCEPTED')",(user['workspace'],member)).fetchall()
+            pending=db.execute("SELECT h.id,h.lead_id FROM sales_handover h WHERE h.workspace=? AND h.sales_id=? AND h.status IN ('PENDING','ACCEPTED') AND NOT EXISTS(SELECT 1 FROM sales_deal d WHERE d.workspace=h.workspace AND d.id=h.id AND d.stage IN ('WON','LOST'))",(user['workspace'],member)).fetchall()
             for h in pending:
                 db.execute("UPDATE sales_handover SET status='RETURNED',updated_at=?,resolution='Sales closer deactivated' WHERE workspace=? AND id=?",(int(time.time()),user['workspace'],h['id']))
                 db.execute("UPDATE lead SET stage='REVIEW',permission=CASE WHEN permission='BLOCKED' THEN 'BLOCKED' ELSE 'UNKNOWN' END WHERE workspace=? AND id=?",(user['workspace'],h['lead_id']))

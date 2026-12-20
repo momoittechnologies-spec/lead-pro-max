@@ -287,3 +287,101 @@ BEGIN
  UPDATE email_draft SET state='CANCELLED',token=NULL,expires=NULL,last_actor=NULL,last_note='Qualification policy changed',updated=unixepoch()
  WHERE workspace=NEW.workspace AND state='APPROVED';
 END;
+
+-- Phase 7: accepted handover -> one deal, redacted requirements, plans and commercial records.
+CREATE TABLE IF NOT EXISTS sales_deal (
+ workspace TEXT NOT NULL, id TEXT NOT NULL,
+ stage TEXT NOT NULL CHECK(stage IN ('DISCOVERY','PROPOSAL','NEGOTIATION','WON','LOST','CANCELLED')),
+ created INTEGER NOT NULL, updated INTEGER NOT NULL,
+ closed_amount_minor INTEGER NOT NULL DEFAULT 0 CHECK(closed_amount_minor>=0),
+ closed_at INTEGER, close_note TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(workspace,id),
+ FOREIGN KEY(workspace,id) REFERENCES sales_handover(workspace,id)
+);
+CREATE TABLE IF NOT EXISTS deal_event (
+ id INTEGER PRIMARY KEY, workspace TEXT NOT NULL, deal_id TEXT NOT NULL, event TEXT NOT NULL,
+ actor TEXT, note TEXT NOT NULL, source_ref TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL,
+ FOREIGN KEY(workspace,deal_id) REFERENCES sales_deal(workspace,id),
+ FOREIGN KEY(workspace,actor) REFERENCES member(workspace,id)
+);
+CREATE TABLE IF NOT EXISTS sales_requirement (
+ workspace TEXT NOT NULL, id TEXT NOT NULL, deal_id TEXT NOT NULL, kind TEXT NOT NULL
+ CHECK(kind IN ('CONFIRMED','QUESTION')), detail TEXT NOT NULL, source_ref TEXT NOT NULL,
+ actor TEXT NOT NULL, created INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+ PRIMARY KEY(workspace,id),
+ FOREIGN KEY(workspace,deal_id) REFERENCES sales_deal(workspace,id),
+ FOREIGN KEY(workspace,actor) REFERENCES member(workspace,id)
+);
+CREATE TABLE IF NOT EXISTS sales_meeting (
+ workspace TEXT NOT NULL, id TEXT NOT NULL, deal_id TEXT NOT NULL, kind TEXT NOT NULL
+ CHECK(kind IN ('DISCOVERY','DEMO','PROPOSAL_REVIEW','NEGOTIATION')),
+ due_at INTEGER NOT NULL, duration INTEGER NOT NULL CHECK(duration BETWEEN 10 AND 180),
+ agenda TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('PLANNED','COMPLETED','CANCELLED')),
+ actor TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, resolution TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(workspace,id),
+ FOREIGN KEY(workspace,deal_id) REFERENCES sales_deal(workspace,id),
+ FOREIGN KEY(workspace,actor) REFERENCES member(workspace,id)
+);
+CREATE TABLE IF NOT EXISTS sales_proposal (
+ workspace TEXT NOT NULL, id TEXT NOT NULL, deal_id TEXT NOT NULL,
+ version INTEGER NOT NULL CHECK(version>=1), amount_minor INTEGER NOT NULL CHECK(amount_minor BETWEEN 1 AND 1000000000000),
+ valid_until TEXT NOT NULL, title TEXT NOT NULL, scope TEXT NOT NULL, terms TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('DRAFT','SUBMITTED','APPROVED','RETURNED','SUPERSEDED','CANCELLED','ACCEPTED')),
+ actor TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, review_note TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(workspace,id), UNIQUE(workspace,deal_id,version),
+ FOREIGN KEY(workspace,deal_id) REFERENCES sales_deal(workspace,id),
+ FOREIGN KEY(workspace,actor) REFERENCES member(workspace,id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS sales_current_proposal ON sales_proposal(workspace,deal_id)
+ WHERE state IN ('DRAFT','SUBMITTED','APPROVED','RETURNED','ACCEPTED');
+CREATE TABLE IF NOT EXISTS sales_close_request (
+ workspace TEXT NOT NULL, id TEXT NOT NULL, deal_id TEXT NOT NULL, outcome TEXT NOT NULL CHECK(outcome IN ('WON','LOST')),
+ proposal_id TEXT, amount_minor INTEGER NOT NULL CHECK(amount_minor>=0),
+ reason TEXT NOT NULL, source_ref TEXT NOT NULL, note TEXT NOT NULL,
+ actor TEXT NOT NULL, created INTEGER NOT NULL, state TEXT NOT NULL CHECK(state IN ('PENDING','APPROVED','RETURNED','CANCELLED')),
+ reviewed_by TEXT, updated INTEGER NOT NULL, review_note TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(workspace,id),
+ FOREIGN KEY(workspace,deal_id) REFERENCES sales_deal(workspace,id),
+ FOREIGN KEY(workspace,proposal_id) REFERENCES sales_proposal(workspace,id),
+ FOREIGN KEY(workspace,actor) REFERENCES member(workspace,id),
+ FOREIGN KEY(workspace,reviewed_by) REFERENCES member(workspace,id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS sales_one_pending_close ON sales_close_request(workspace,deal_id)
+ WHERE state='PENDING';
+CREATE INDEX IF NOT EXISTS sales_event_deal ON deal_event(workspace,deal_id,id);
+CREATE INDEX IF NOT EXISTS sales_requirement_deal ON sales_requirement(workspace,deal_id,active);
+CREATE INDEX IF NOT EXISTS sales_meeting_due ON sales_meeting(workspace,deal_id,state,due_at);
+CREATE TRIGGER IF NOT EXISTS sales_deal_created AFTER INSERT ON sales_deal
+BEGIN
+ INSERT INTO deal_event(workspace,deal_id,event,actor,note,created)
+ VALUES(NEW.workspace,NEW.id,'DEAL_CREATED',NULL,'Accepted handover opened as sales deal',NEW.created);
+END;
+CREATE TRIGGER IF NOT EXISTS sales_accepted_deal AFTER UPDATE OF status ON sales_handover
+WHEN NEW.status='ACCEPTED' AND OLD.status='PENDING'
+BEGIN
+ INSERT OR IGNORE INTO sales_deal(workspace,id,stage,created,updated)
+ VALUES(NEW.workspace,NEW.id,'DISCOVERY',NEW.updated_at,NEW.updated_at);
+END;
+-- Upgrade accepted handovers from earlier phases, without duplicating existing deals.
+INSERT OR IGNORE INTO sales_deal(workspace,id,stage,created,updated)
+ SELECT h.workspace,h.id,'DISCOVERY',h.updated_at,h.updated_at FROM sales_handover h
+ JOIN lead l ON l.workspace=h.workspace AND l.id=h.lead_id
+ WHERE h.status='ACCEPTED' AND l.stage='HANDOVER' AND l.permission='APPROVED';
+CREATE TRIGGER IF NOT EXISTS sales_handover_ended AFTER UPDATE OF status ON sales_handover
+WHEN NEW.status IN ('RETURNED','CANCELLED') AND OLD.status IN ('PENDING','ACCEPTED')
+BEGIN
+ UPDATE sales_deal SET stage='CANCELLED',updated=NEW.updated_at,close_note=NEW.resolution
+ WHERE workspace=NEW.workspace AND id=NEW.id AND stage IN ('DISCOVERY','PROPOSAL','NEGOTIATION');
+END;
+CREATE TRIGGER IF NOT EXISTS sales_deal_ended AFTER UPDATE OF stage ON sales_deal
+WHEN NEW.stage IN ('WON','LOST','CANCELLED') AND OLD.stage IN ('DISCOVERY','PROPOSAL','NEGOTIATION')
+BEGIN
+ UPDATE sales_meeting SET state='CANCELLED',updated=NEW.updated,resolution='Deal no longer active'
+ WHERE workspace=NEW.workspace AND deal_id=NEW.id AND state='PLANNED';
+ UPDATE sales_proposal SET state='CANCELLED',updated=NEW.updated,review_note='Deal no longer active'
+ WHERE workspace=NEW.workspace AND deal_id=NEW.id AND state IN ('DRAFT','SUBMITTED','APPROVED','RETURNED');
+ UPDATE sales_close_request SET state='CANCELLED',updated=NEW.updated,review_note='Deal no longer active'
+ WHERE workspace=NEW.workspace AND deal_id=NEW.id AND state='PENDING';
+ INSERT INTO deal_event(workspace,deal_id,event,actor,note,created)
+ VALUES(NEW.workspace,NEW.id,'DEAL_'||NEW.stage,NULL,NEW.close_note,NEW.updated);
+END;

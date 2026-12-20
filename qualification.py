@@ -142,6 +142,7 @@ def handover(db,user,lead,sales_id,note):
     db.execute('BEGIN IMMEDIATE')
     try:
         row=visible(db,user,lead); ws=user['workspace']
+        if db.execute("SELECT 1 FROM sales_deal d JOIN sales_handover h ON h.workspace=d.workspace AND h.id=d.id WHERE h.workspace=? AND h.lead_id=? AND d.stage IN ('WON','LOST')",(ws,lead)).fetchone(): raise ValueError('Closed opportunity cannot be reopened in this pilot')
         r=latest_review(db,ws,lead); current=policy(db,ws)
         if effective(row,r,current,active_handover(db,ws,lead))!='READY_FOR_HANDOVER': raise ValueError('Lead does not meet the current handover gates')
         if not db.execute("SELECT 1 FROM member WHERE workspace=? AND id=? AND active=1 AND role='SALES'",(ws,sales_id)).fetchone(): raise ValueError('Select an active sales closer')
@@ -163,6 +164,7 @@ def resolve_handover(db,user,lead,action,note):
     try:
         row=visible(db,user,lead); ws=user['workspace']; h=active_handover(db,ws,lead)
         if not h or row['permission']=='BLOCKED': raise ValueError('No active handover')
+        if action=='RETURN' and db.execute("SELECT 1 FROM sales_deal WHERE workspace=? AND id=? AND stage IN ('WON','LOST')",(ws,h['id'])).fetchone(): raise ValueError('Closed opportunity cannot be returned')
         if action=='ACCEPT' and (user['role']!='SALES' or h['sales_id']!=user['id'] or h['status']!='PENDING'): raise PermissionError()
         if user['role']=='SALES' and h['sales_id']!=user['id']: raise PermissionError()
         status='ACCEPTED' if action=='ACCEPT' else 'RETURNED'

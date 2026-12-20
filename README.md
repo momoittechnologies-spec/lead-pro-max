@@ -1,6 +1,6 @@
 # LEAD PRO MAX · MOMO IT TECHNOLOGIES
 
-Phase 6 local email intelligence, marketing workstation, qualification and research pilot. No paid API or package installation needed. The office portal remains a localhost development environment, not a production service.
+Phase 7 local sales closing, email intelligence, marketing workstation, qualification and research pilot. No paid API or package installation needed. The office portal remains a localhost development environment, not a production service.
 
 ## Start on Windows
 
@@ -66,6 +66,20 @@ Use fictional organisations and redacted text in this sandbox.
 7. Review the service campaign cards, draft queue and human-recorded reply counts. Draft history retains content revisions and actor/time; cancelled records remain visible to managers. Metrics are preparation activity, not email deliverability, opens, clicks, conversion or revenue.
 
 The Email Intelligence module has **no SMTP, mailbox synchronization, mail credentials, delivery endpoint, recipient address collection or tracking**. Actual messaging remains disabled, including for approved drafts. The local Qwen integration uses the existing fixed loopback endpoint and office-hours worker. The model sees only provider/service, organisation name, template and structured industry context, not private messages, personal data or raw websites. Real-world model quality has not been validated. All 3 templates are reusable internal starting points, not calibrated sales copy. User-entered text must be redacted; basic checks reject obvious links, email addresses and markup but cannot ensure privacy or factual accuracy. Sales closers retain their separate handover workflow; HR does not receive email data.
+
+## Try Phase 7 · Sales closing department
+
+Use the fictional seeded records. Do not enter actual personal contacts, sensitive client details, contracts or confidential quotation data in this development sandbox.
+
+1. From Workforce, create an active sales closer. In Qualification, add fictional fit, need, next-step and permission evidence; review and approve the handover. Open **Sales closing**. Only the assigned sales closer can accept the pending handover. Acceptance creates exactly one Discovery deal; older accepted handovers are migrated when the database opens.
+2. Sign in as the sales closer. Open the deal and document a confirmed requirement or a question with a redacted source reference. Confirmed records are human-attested, not inferred by AI. Archive a superseded or mistaken record and enter its correction. Adding or archiving requirements supersedes current quote revisions and returns the deal to Discovery.
+3. Create a meeting/demo plan with an IST due time, duration and agenda. The portal prevents overlapping active internal plans for the same closer. Reschedule, cancel or attest that a meeting actually occurred once its planned start has passed. These records never book meetings or send invitations to any external calendar.
+4. Prepare an internal quotation/proposal with the documented scope, exact INR amount, commercial terms and validity date. At least one active confirmed requirement is required. A closer submits the immutable revision; a manager reviews and approves or returns it. A new revision supersedes the previous approval. A submitted quote must be returned before revision. The amount is stored in integer paise; the portal does not calculate GST, issue a tax invoice, create a payment request or generate a customer-facing document.
+5. Once the current quote is approved and not expired, log a redacted negotiation discussion/source. The deal moves into Negotiation. If the prospect accepts the exact approved terms, the closer requests Won closure with a redacted written-acceptance reference and evidence summary. For Lost closure, provide a documented decision and reason. A manager separately approves or returns the closure request. Pending closure freezes other deal edits. A win requires an unexpired approved quote, documented negotiation and human attestation; no AI or software can confirm actual contractual acceptance.
+6. View stage cards, pending approvals, meeting plans, loss-reason counts and the sales team activity cards. The hypothetical quote forecast sums current approved, unexpired quotes on open actionable deals (excluding pending lost closures), without probability multipliers. Won contract value is the approved quote amount on reviewed Won deals; it is not collected cash, invoiced revenue, or accounting recognition. All synthetic and other organisation totals are separate. Real-world data remains unvalidated.
+7. Returning a handover, deactivating its closer or recording opt-out cancels unfinished deal work, pending closure and quote/meeting plans. Won/lost outcomes remain historical and cannot be reopened through this pilot. The organisation-level opt-out remains sticky, including after closure. Sales closers get only their current accepted deals; managers retain all scoped history. HR and marketing executives do not receive commercial records. Commercial detail is not copied into the general activity log.
+
+Phase 7 deliberately has no automatic customer calls, emails, meeting invites, proposal dispatch, e-signatures, invoices, accounting or payment processing. The current one-terminal-outcome-per-lead model does not yet support repeat purchases or reopening a lost deal; that requires a later account/opportunity history design. Commercial records are operator-attested and must be verified before real use.
 
 ## Developer checks
 

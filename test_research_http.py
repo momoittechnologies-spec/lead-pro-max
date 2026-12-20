@@ -147,3 +147,34 @@ class ResearchHTTP(unittest.TestCase):
         self.assertIsNone(office['email'])
         self.assertEqual(self.req('/api/email-draft',payload,h,hc)[0],403)
         self.assertEqual(self.req('/api/email-send',{'draft':d['id']},c,csrf)[0],404)
+
+    def test_sales_closing_http(self):
+        c,csrf,office=self.login('ceo')
+        sales_id=next(m['id'] for m in office['team'] if m['username']=='sales1')
+        for sig in ('FIT','NEED','ENGAGEMENT','PERMISSION'):
+            self.assertEqual(self.req('/api/evidence',{'lead':'0','signal':sig,'origin':'SYNTHETIC','source_ref':'Fictional reference','excerpt':'Fictional '+sig,'attested':True},c,csrf)[0],200)
+        _,_,raw=self.req('/api/office',cookie=c);evidence=json.loads(raw)['qualification']['items']['0']['evidence'];refs={e['signal']:e['id'] for e in evidence}
+        self.assertEqual(self.req('/api/qualify',{'lead':'0','references':refs,'note':'Fictional review'},c,csrf)[0],200)
+        self.assertEqual(self.req('/api/handover',{'lead':'0','sales_id':sales_id,'note':'Fictional handover'},c,csrf)[0],200)
+        s,sc,office=self.login('sales1');self.assertEqual(len(office['sales']['incoming']),1);self.assertEqual(office['sales']['deals'],[])
+        self.assertEqual(self.req('/api/handover-resolve',{'lead':'0','action':'ACCEPT','note':'Fictional discovery'},s,sc)[0],200)
+        _,_,raw=self.req('/api/office',cookie=s);d=json.loads(raw)['sales']['deals'][0]['id']
+        requirement={'deal':d,'kind':'CONFIRMED','detail':'Fictional need','source':'Sample source','attested':True}
+        self.assertEqual(self.req('/api/sales-requirement',requirement,s)[0],403)
+        self.assertEqual(self.req('/api/sales-requirement',requirement,s,sc)[0],200)
+        p={'deal':d,'expected':'','title':'Sample project','scope':'Fictional scope','terms':'Fictional terms','amount':'10000.25','valid_until':workstation.day(time.time()+86400)}
+        self.assertEqual(self.req('/api/sales-proposal',p,s,sc)[0],200)
+        _,_,raw=self.req('/api/office',cookie=s);pid=json.loads(raw)['sales']['deals'][0]['current_proposal']['id']
+        action={'deal':d,'proposal':pid,'action':'SUBMIT','note':'Checked','attested':True}
+        self.assertEqual(self.req('/api/sales-proposal-transition',action,s,sc)[0],200)
+        action['action']='APPROVE'
+        self.assertEqual(self.req('/api/sales-proposal-transition',action,s,sc)[0],403)
+        self.assertEqual(self.req('/api/sales-proposal-transition',action,c,csrf)[0],200)
+        self.assertEqual(self.req('/api/sales-negotiation',{'deal':d,'proposal':pid,'note':'Fictional discussion','source':'Sample reference','attested':True},s,sc)[0],200)
+        self.assertEqual(self.req('/api/sales-close-request',{'deal':d,'outcome':'WON','proposal':pid,'reason':'ACCEPTED_AGREEMENT','source':'Fictional signed agreement','note':'Fictional accepted','attested':True},s,sc)[0],200)
+        _,_,raw=self.req('/api/office',cookie=c);rid=json.loads(raw)['sales']['deals'][0]['pending_close']['id']
+        self.assertEqual(self.req('/api/sales-close-review',{'deal':d,'request':rid,'action':'APPROVE','note':'Evidence reviewed','attested':True},c,csrf)[0],200)
+        _,_,raw=self.req('/api/office',cookie=c);result=json.loads(raw)['sales']
+        self.assertEqual(result['deals'][0]['stage'],'WON');self.assertEqual(result['synthetic']['won_minor'],1000025);self.assertEqual(result['organisations']['won_minor'],0)
+        h,hc,office=self.login('hr1');self.assertIsNone(office['sales'])
+        self.assertEqual(self.req('/api/sales-requirement',requirement,h,hc)[0],403)

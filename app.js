@@ -11,21 +11,21 @@ async function api(path,body){
 function signIn(){
  state=null;submitAction=null;view='overview';workDate=null;
  if($('modal').open)$('modal').close();
- for(const id of ['metrics','recent','history','columns','members','services','campaigns','qual-summary','rubric-weights','qual-cards','fields','work-metrics','work-calendar','work-assignments','work-tasks','work-team','work-interactions','email-metrics','email-campaigns','email-drafts','email-reply-stats'])$(id).replaceChildren();
+ for(const id of ['metrics','recent','history','columns','members','services','campaigns','qual-summary','rubric-weights','qual-cards','fields','work-metrics','work-calendar','work-assignments','work-tasks','work-team','work-interactions','email-metrics','email-campaigns','email-drafts','email-reply-stats','sales-metrics','sales-incoming','sales-board','sales-meetings','sales-team'])$(id).replaceChildren();
  for(const id of ['who','welcome','notice','company-name','ideal-client','worker-detail','worker-sidebar','rubric-version','rubric-threshold','modal-title','form-error','work-date-filter'])$(id).textContent='';
- $('search').value='';$('qual-filter').value='ALL';$('work-filter').value='ALL';$('email-state-filter').value='ALL';$('email-campaign-filter').replaceChildren(new Option('All campaigns','ALL'));$('office').hidden=true;$('login').hidden=false;$('login-form').reset()
+ $('search').value='';$('qual-filter').value='ALL';$('work-filter').value='ALL';$('email-state-filter').value='ALL';$('sales-source-filter').value='ALL';$('sales-stage-filter').value='ALL';$('email-campaign-filter').replaceChildren(new Option('All campaigns','ALL'));$('office').hidden=true;$('login').hidden=false;$('login-form').reset()
 }
 async function refresh(){try{state=await api('office');$('office').hidden=false;$('login').hidden=true;render()}catch(e){if(e.status===401)signIn();else $('notice').textContent=e.message}}
 $('login-form').addEventListener('submit',async e=>{e.preventDefault();$('login-error').textContent='';try{await api('login',Object.fromEntries(new FormData(e.target)));e.target.reset();await refresh()}catch(err){$('login-error').textContent=err.message}});
 $('logout').onclick=async()=>{try{await api('logout',{});signIn()}catch(e){$('notice').textContent=e.message}};
-function setView(v){view=v;for(const id of ['overview','research','board','qualification','workstation','email','team','activity'])$(id).hidden=id!==v;const titles={overview:'Overview',research:'AI Research Department',board:'Lead intelligence',qualification:'Qualification centre',workstation:'Daily workstation',email:'Email intelligence',team:'Workforce',activity:'Activity log'};$('title').textContent=titles[v];document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===v))}
+function setView(v){view=v;for(const id of ['overview','research','board','qualification','workstation','email','sales','team','activity'])$(id).hidden=id!==v;const titles={overview:'Overview',research:'AI Research Department',board:'Lead intelligence',qualification:'Qualification centre',workstation:'Daily workstation',email:'Email intelligence',sales:'Sales closing',team:'Workforce',activity:'Activity log'};$('title').textContent=titles[v];document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===v))}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>setView(b.dataset.view));
-function render(){const {user,leads,team,activity}=state;const hr=user.role==='HR';const canTeam=managers.includes(user.role)||hr;for(const b of document.querySelectorAll('nav button'))b.hidden=(hr&&['board','activity','qualification'].includes(b.dataset.view))||(!canTeam&&b.dataset.view==='team')||(!state.research&&b.dataset.view==='research')||(!state.workstation&&b.dataset.view==='workstation')||(!state.email&&b.dataset.view==='email');
- if(hr&&['board','activity','qualification'].includes(view)||!canTeam&&view==='team'||!state.research&&view==='research'||!state.workstation&&view==='workstation'||!state.email&&view==='email')view='overview';
+function render(){const {user,leads,team,activity}=state;const hr=user.role==='HR';const canTeam=managers.includes(user.role)||hr;for(const b of document.querySelectorAll('nav button'))b.hidden=(hr&&['board','activity','qualification'].includes(b.dataset.view))||(!canTeam&&b.dataset.view==='team')||(!state.research&&b.dataset.view==='research')||(!state.workstation&&b.dataset.view==='workstation')||(!state.email&&b.dataset.view==='email')||(!state.sales&&b.dataset.view==='sales');
+ if(hr&&['board','activity','qualification'].includes(view)||!canTeam&&view==='team'||!state.research&&view==='research'||!state.workstation&&view==='workstation'||!state.email&&view==='email'||!state.sales&&view==='sales')view='overview';
  $('who').textContent=user.name+' · '+roles[user.role];$('welcome').textContent='Welcome, '+user.name.split(' · ')[0];
  const metrics=hr?[['Team members',team.length],['Active members',team.filter(x=>x.active).length]]:[['Organisations',leads.length],['Research queued',leads.filter(x=>x.permission!=='BLOCKED'&&state.reports?.[x.id]?.state==='QUEUED').length],['Assigned',leads.filter(x=>x.member_id).length],['Ready for handover',leads.filter(x=>state.qualification?.items[x.id]?.status==='READY_FOR_HANDOVER').length],['Sales handovers',leads.filter(x=>x.stage==='HANDOVER').length]];
  $('metrics').replaceChildren(...metrics.map(([name,n])=>{const c=el('div',undefined,'metric');c.append(el('small',name),el('strong',n));return c}));
- events($('recent'),activity.slice(0,6));events($('history'),activity);renderBoard();renderTeam();renderResearch();renderQualification();renderWorkstation();renderEmail();setView(view);
+ events($('recent'),activity.slice(0,6));events($('history'),activity);renderBoard();renderTeam();renderResearch();renderQualification();renderWorkstation();renderEmail();renderSales();setView(view);
 }
 function events(root,items){root.replaceChildren();if(!items.length)root.append(el('p','No activity recorded yet.','empty'));for(const a of items){const d=el('div',undefined,'event');d.append(el('strong',a.event.replaceAll('_',' ')),el('p',a.detail),el('small',a.actor+' · '+new Date(a.created*1000).toLocaleString()));root.append(d)}}
 $('search').oninput=renderBoard;
@@ -151,7 +151,7 @@ function qualificationDossier(l){
    if(i.status==='READY_FOR_HANDOVER'&&manager)actions.append(button('Approve handover',()=>handover(l),'primary'));
    if(i.handover){
       if(state.user.role==='SALES'&&i.handover.status==='PENDING')actions.append(button('Accept handover',()=>resolveHandover(l,'ACCEPT'),'primary'));
-      if(manager||state.user.role==='SALES')actions.append(button('Return for review',()=>resolveHandover(l,'RETURN')));
+      if((manager||state.user.role==='SALES')&&!state.sales?.deals.some(d=>d.id===i.handover.id&&['WON','LOST'].includes(d.stage)))actions.append(button('Return for review',()=>resolveHandover(l,'RETURN')));
    }
    actions.append(button('Record do-not-contact',()=>addEvidence(l,true),'danger'));
  }
@@ -352,5 +352,156 @@ $('email-new-draft').onclick=()=>{
  openForm('Prepare internal email draft',[c,leads,field('mode','Draft preparation','select',[['TEMPLATE','Reusable template — immediate'],['QWEN','Local Qwen — queued for office worker']]),el('p','No contact addresses needed. For local AI, run the matching synthetic or live office worker mode. No delivery service exists.')],p=>api('email-draft',p))
 }
 $('email-refresh').onclick=refresh;$('email-campaign-filter').onchange=renderEmailDrafts;$('email-state-filter').onchange=renderEmailDrafts;
+
+const dealLabels={DISCOVERY:'Discovery',PROPOSAL:'Proposal',NEGOTIATION:'Negotiation',WON:'Won',LOST:'Lost',CANCELLED:'Cancelled'};
+const quoteLabels={DRAFT:'Draft',SUBMITTED:'Awaiting approval',APPROVED:'Approved',RETURNED:'Returned',SUPERSEDED:'Superseded',CANCELLED:'Cancelled',ACCEPTED:'Acceptance recorded'};
+const rupees=minor=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(minor/100);
+const syntheticSource=s=>['Synthetic','Synthetic campaign'].includes(s);
+function salesSourceMatch(source){const f=$('sales-source-filter').value;return f==='ALL'||(f==='SYNTHETIC'&&syntheticSource(source))||(f==='ORG'&&!syntheticSource(source))}
+function salesSummaryCard(summary,label){
+ const box=el('article',undefined,'panel sales-summary');box.append(el('h3',label));
+ const metrics=el('div',undefined,'sales-value-pair');
+ for(const [name,value] of [['Open approved quote value',rupees(summary.forecast_minor)],['Recorded won contract value',rupees(summary.won_minor)]]){
+   const a=el('div');a.append(el('small',name),el('strong',value));metrics.append(a)
+ }
+ const counts=el('div',undefined,'work-stat-grid');for(const [name,n] of [['Open deals',summary.open],['Won',summary.won],['Lost',summary.lost],['Closing review',summary.pending_close],['Cancelled',summary.cancelled]]){
+   const a=el('div');a.append(el('strong',n),el('small',name));counts.append(a)
+ }
+ box.append(metrics,counts);
+ if(summary.lost){const reasons=el('div',undefined,'sales-loss');reasons.append(el('small','Recorded loss reasons'));for(const [k,n] of Object.entries(summary.loss_reasons)){if(n)reasons.append(el('span',state.sales.loss_reasons[k]+' · '+n,'tag'))}box.append(reasons)}
+ return box
+}
+function renderSales(){
+ const s=state.sales,manager=managers.includes(state.user.role);
+ for(const id of ['sales-metrics','sales-incoming','sales-board','sales-meetings','sales-team'])$(id).replaceChildren();
+ $('sales-team-panel').hidden=!manager||!s;if(!s)return;
+ $('sales-metrics').append(salesSummaryCard(s.synthetic,'Fictional simulation'),salesSummaryCard(s.organisations,'Organisation records'));
+ for(const h of s.incoming.filter(x=>salesSourceMatch(x.source))){
+  const c=el('article',undefined,'panel qual-card');c.append(el('span',h.source,'tag'),el('h3',h.lead_name),el('p','Assigned to '+h.sales_name),el('p',h.note));
+  const a=el('div',undefined,'dossier-actions');if(state.user.role==='SALES')a.append(button('Accept handover',()=>salesAccept(h,'ACCEPT'),'primary'));a.append(button('Return for review',()=>salesAccept(h,'RETURN')));c.append(a);$('sales-incoming').append(c)
+ }
+ workEmpty($('sales-incoming'),s.incoming.filter(x=>salesSourceMatch(x.source)),'No pending handovers in this view.');
+ renderSalesBoard();
+ if(manager)for(const m of s.team){
+  const c=el('article',undefined,'panel qual-card');c.append(el('span',m.active?'Active':'Inactive','tag'),el('h3',m.name));
+  for(const [label,stats] of [['Fictional',m.synthetic],['Organisations',m.organisations]]){
+    c.append(el('small',label),el('p',stats.open+' open · '+stats.won+' won · '+stats.lost+' lost · '+stats.pending_close+' closing review'),el('p','Open approved quote value: '+rupees(stats.forecast_minor)),el('p','Recorded won value: '+rupees(stats.won_minor)))
+  }$('sales-team').append(c)
+ }
+ if(manager)workEmpty($('sales-team'),s.team,'No sales closers yet.')
+}
+function renderSalesBoard(){
+ const s=state?.sales,root=$('sales-board'),meetings=$('sales-meetings');root.replaceChildren();meetings.replaceChildren();if(!s)return;
+ const filter=$('sales-stage-filter').value;const deals=s.deals.filter(d=>salesSourceMatch(d.source)&&(filter==='ALL'||d.stage===filter));
+ for(const [stage,label] of Object.entries(dealLabels)){
+  if(filter!=='ALL'&&filter!==stage)continue;
+  const ds=deals.filter(d=>d.stage===stage);const col=el('section',undefined,'column sales-column');const heading=el('h3',label);heading.append(el('span',ds.length,'count'));col.append(heading);
+  for(const d of ds){
+   const c=el('article',undefined,'card');c.append(el('span',d.source,'tag'),el('h3',d.lead_name),el('small',d.sales_name));
+   if(d.pending_close)c.append(el('span','Closing review pending','tag warn'));
+   if(d.permission==='BLOCKED')c.append(el('span','Do not contact','tag blocked'));
+   const p=d.current_proposal;
+   if(d.stage==='WON')c.append(el('strong',rupees(d.closed_amount_minor)));
+   else if(p)c.append(el('strong',rupees(p.amount_minor)),el('small','Quote v'+p.version+' · '+quoteLabels[p.state]));
+   else c.append(el('p','No active quote'));
+   c.append(el('small',d.requirements.filter(r=>r.active).length+' requirements / questions'),button('Open deal',()=>salesDetail(d),'dossier-button'));col.append(c)
+  }
+  workEmpty(col,ds,'No deals.');root.append(col)
+ }
+ const due=deals.flatMap(d=>d.meetings.filter(m=>m.state==='PLANNED').map(m=>({d,m}))).sort((a,b)=>a.m.due_at-b.m.due_at);
+ for(const {d,m} of due){const c=el('article',undefined,'panel qual-card');c.append(el('span',m.overdue?'Overdue':'Planned',m.overdue?'tag warn':'tag'),el('h3',s.meeting_kinds[m.kind]),el('p',d.lead_name+' · '+d.sales_name),el('p',m.due_local.replace('T',' ')+' IST · '+m.duration+' min'),el('p',m.agenda),button('Open deal',()=>salesDetail(d)));meetings.append(c)}
+ workEmpty(meetings,due,'No planned meetings in this view.')
+}
+function salesAccept(h,action){
+ openForm(action==='ACCEPT'?'Accept qualified handover':'Return qualified handover',[el('p',h.lead_name+' · '+h.source),field('note',action==='ACCEPT'?'First internal discovery action':'Reason for return','textarea')],p=>api('handover-resolve',{...p,lead:h.lead_id,action}))
+}
+function salesAttestation(label='I checked the source and used redacted facts'){
+ return field('attested','Declaration','select',[['no','Not confirmed'],['yes',label]])
+}
+function salesDetail(d){
+ const s=state.sales,manager=managers.includes(state.user.role),owner=state.user.role==='SALES',pending=d.pending_close,active=d.actionable&&!pending,p=d.current_proposal;
+ submitAction=null;const nodes=[el('span',dealLabels[d.stage],d.stage==='WON'?'tag ready':d.stage==='CANCELLED'?'tag warn':'tag'),el('p',d.source+' · '+d.sales_name),el('p','Handover: '+d.handover_note),el('p','No customer-facing documents or meetings are sent or booked by this workspace.')];
+ if(d.permission==='BLOCKED')nodes.push(el('span','Do not contact','tag blocked'));
+ if(d.stage==='WON')nodes.push(el('h3','Recorded contract value: '+rupees(d.closed_amount_minor)),el('p','Not an invoice or receipt.'));
+ if(d.close_note)nodes.push(el('p',d.close_note));
+ const actions=el('div',undefined,'dossier-actions');
+ if(active){
+   actions.append(button('+ Requirement',()=>salesReq(d),'primary'),button('+ Meeting plan',()=>salesMeeting(d)));
+   if(d.requirements.some(r=>r.active&&r.kind==='CONFIRMED')&&(!p||p.state!=='SUBMITTED'))actions.append(button(p?'New proposal revision':'Prepare proposal',()=>salesProposal(d)));
+   if(p?.state==='APPROVED'&&p.valid_until>=s.today)actions.append(button('Record negotiation',()=>salesNegotiation(d)));
+   if(owner){
+     if(d.stage==='NEGOTIATION'&&p?.state==='APPROVED'&&p.valid_until>=s.today)actions.append(button('Request won closure',()=>salesClose(d,'WON'),'primary'));
+     actions.append(button('Request lost closure',()=>salesClose(d,'LOST')));
+   }
+ }
+ if(d.actionable)actions.append(button('Record do-not-contact',()=>{const l=state.leads.find(l=>l.id===d.lead_id);if(l)addEvidence(l,true)},'danger'));
+ nodes.push(actions);
+ if(pending){
+  const c=el('div',undefined,'sales-record');c.append(el('span','Manager review required','tag warn'),el('h3','Close as '+pending.outcome),el('p',pending.note),el('p',pending.reason+' · '+pending.source_ref),el('small',pending.actor_name));
+  if(pending.outcome==='WON')c.append(el('strong',rupees(pending.amount_minor)));
+  if(manager&&d.actionable){
+    const a=el('div',undefined,'dossier-actions');if(pending.outcome==='LOST'||(p?.state==='APPROVED'&&p.valid_until>=s.today))a.append(button('Approve closure',()=>salesReviewClose(d,pending,'APPROVE'),'primary'));a.append(button('Return request',()=>salesReviewClose(d,pending,'RETURN')));c.append(a)
+  }
+  nodes.push(c)
+ }
+ nodes.push(el('h3','Customer requirements'));
+ if(!d.requirements.length)nodes.push(el('p','No closing-stage requirement records yet.','empty'));
+ for(const r of d.requirements){const c=el('div',undefined,'sales-record');c.append(el('span',r.active?(r.kind==='CONFIRMED'?'Confirmed':'Open question'):'Archived','tag'),el('p',r.detail),el('small',r.source_ref+' · '+r.actor_name+' · '+istStamp(r.created)));if(active&&r.active)c.append(button('Archive / correct',()=>salesArchive(d,r)));nodes.push(c)}
+ nodes.push(el('h3','Meetings and demonstrations'));
+ if(!d.meetings.length)nodes.push(el('p','No meeting plans.','empty'));
+ for(const m of d.meetings){const c=el('div',undefined,'sales-record');c.append(el('span',m.overdue?'Overdue':humanLabel(m.state),'tag'),el('strong',s.meeting_kinds[m.kind]),el('small',m.due_local.replace('T',' ')+' IST · '+m.duration+' min'),el('p',m.agenda));if(m.resolution)c.append(el('p',m.resolution));if(active&&m.state==='PLANNED'){const a=el('div',undefined,'dossier-actions');a.append(button('Reschedule',()=>salesMeetingChange(d,m,'RESCHEDULE')),button('Record completed',()=>salesMeetingChange(d,m,'COMPLETE')),button('Cancel',()=>salesMeetingChange(d,m,'CANCEL')));c.append(a)}nodes.push(c)}
+ nodes.push(el('h3','Proposal and quotation revisions'));
+ if(!d.proposals.length)nodes.push(el('p','No proposals. Document a confirmed requirement first.','empty'));
+ for(const v of d.proposals){
+  const c=el('div',undefined,'sales-record');c.append(el('span',quoteLabels[v.state],'tag'),el('h3','v'+v.version+' · '+v.title),el('strong',rupees(v.amount_minor)),el('small','Valid through '+v.valid_until+' IST · '+v.actor_name),el('p',v.scope),el('p','Terms: '+v.terms));if(v.review_note)c.append(el('p','Review: '+v.review_note));
+  if(active&&p?.id===v.id){const a=el('div',undefined,'dossier-actions');if(owner&&v.state==='DRAFT'&&v.valid_until>=s.today)a.append(button('Submit quote',()=>salesQuoteAction(d,v,'SUBMIT'),'primary'));if(manager&&v.state==='SUBMITTED'){if(v.valid_until>=s.today)a.append(button('Approve quote',()=>salesQuoteAction(d,v,'APPROVE'),'primary'));a.append(button('Return quote',()=>salesQuoteAction(d,v,'RETURN')))}c.append(a)}nodes.push(c)
+ }
+ nodes.push(el('h3','Closure history'));
+ if(!d.close_requests.length)nodes.push(el('p','No closure requests.','empty'));
+ for(const r of d.close_requests){const c=el('div',undefined,'sales-record');c.append(el('strong',r.outcome+' · '+humanLabel(r.state)),el('p',r.note),el('small',r.source_ref+' · '+r.actor_name+' · '+istStamp(r.created)),el('p',r.review_note));nodes.push(c)}
+ nodes.push(el('h3','Deal timeline'));
+ for(const ev of d.events){const c=el('div',undefined,'event');c.append(el('strong',humanLabel(ev.event)),el('p',ev.note),el('small',ev.actor_name+' · '+istStamp(ev.created)));if(ev.source_ref)c.append(el('small',ev.source_ref));nodes.push(c)}
+ $('modal-title').textContent=d.lead_name+' · Deal workspace';$('fields').replaceChildren(...nodes);$('form-error').textContent='';$('save-action').hidden=true;if(!$('modal').open)$('modal').showModal()
+}
+function salesReq(d){
+ openForm('Document requirement',[el('p','Use a verified, redacted prospect requirement or an open question. Adding or archiving requirements supersedes any existing proposal revision.'),field('kind','Record type','select',[['CONFIRMED','Confirmed by prospect'],['QUESTION','Open question / needs clarification']]),field('detail','Requirement or question','textarea'),field('source','Redacted source reference'),salesAttestation()],p=>api('sales-requirement',{...p,deal:d.id,attested:p.attested==='yes'}))
+}
+function salesArchive(d,r){
+ openForm('Archive requirement',[el('p','Archived records remain in history. Current quotation revisions will need fresh review.'),field('note','Reason for correction','textarea')],p=>api('sales-requirement-archive',{...p,deal:d.id,requirement:r.id}))
+}
+function salesMeeting(d){
+ const due=field('due','Planned start (IST)','datetime-local');due.querySelector('input').value=state.sales.now_local;const duration=field('duration','Length in minutes','number');const n=duration.querySelector('input');n.min=10;n.max=180;n.step=1;n.value=30;
+ openForm('Create internal meeting plan',[el('p','This is a staff planning record, not an invitation or external calendar booking.'),field('kind','Meeting type','select',Object.entries(state.sales.meeting_kinds)),due,duration,field('agenda','Redacted agenda','textarea')],p=>api('sales-meeting-create',{...p,deal:d.id,duration:Number(p.duration)}))
+}
+function salesMeetingChange(d,m,action){
+ const fields=[field('note',action==='COMPLETE'?'Attested meeting outcome':'Reason','textarea')];
+ if(action==='RESCHEDULE'){const f=field('due','New start (IST)','datetime-local');f.querySelector('input').value=m.due_local;fields.unshift(f)}
+ if(action==='COMPLETE')fields.push(salesAttestation('I confirm this meeting occurred (fictional if simulated)'));
+ openForm(humanLabel(action)+' meeting plan',fields,p=>api('sales-meeting-change',{...p,deal:d.id,meeting:m.id,action,attested:p.attested==='yes'}))
+}
+function salesProposal(d){
+ const p=d.current_proposal;const title=field('title','Proposal title'),scope=field('scope','Documented scope','textarea'),terms=field('terms','Commercial terms and exclusions','textarea'),amount=field('amount','Proposed total (INR)'),valid=field('valid_until','Valid through (IST)','date');
+ valid.querySelector('input').min=state.sales.today;valid.querySelector('input').value=state.sales.today;
+ if(p){title.querySelector('input').value=p.title;scope.querySelector('textarea').value=p.scope;terms.querySelector('textarea').value=p.terms;amount.querySelector('input').value=(p.amount_minor/100).toFixed(2);valid.querySelector('input').value=p.valid_until>=state.sales.today?p.valid_until:state.sales.today}
+ openForm(p?'Prepare proposal revision':'Prepare internal proposal',[el('p','Enter the exact proposed amount in INR, without commas. No tax, invoice, payment or external document is generated. New versions supersede the previous quote.'),title,scope,terms,amount,valid],x=>api('sales-proposal',{...x,deal:d.id,expected:p?.id||''}))
+}
+function salesQuoteAction(d,v,action){
+ const fields=[el('p','Proposal v'+v.version+' · '+rupees(v.amount_minor)+' · Valid through '+v.valid_until),field('note','Review note','textarea')];
+ if(['SUBMIT','APPROVE'].includes(action))fields.push(salesAttestation('I checked the documented scope, amount and terms'));
+ openForm(humanLabel(action)+' quotation',fields,p=>api('sales-proposal-transition',{...p,deal:d.id,proposal:v.id,action,attested:p.attested==='yes'}))
+}
+function salesNegotiation(d){
+ openForm('Record negotiation',[el('p','Record an actual documented discussion (fictional for simulation). Any scope or amount change requires a new proposal revision.'),field('source','Redacted source reference'),field('note','Negotiation outcome / next step','textarea'),salesAttestation()],p=>api('sales-negotiation',{...p,deal:d.id,proposal:d.current_proposal.id,attested:p.attested==='yes'}))
+}
+function salesClose(d,outcome){
+ const fields=[el('p',outcome==='WON'?'Only request won closure after documented written acceptance of the exact approved quote. This is not proof of payment.':'Document why the opportunity did not proceed.'),field('reason','Outcome reason','select',outcome==='WON'?[['ACCEPTED_AGREEMENT','Written acceptance / agreement']]:Object.entries(state.sales.loss_reasons)),field('source','Redacted agreement or decision reference'),field('note','Closing evidence summary','textarea'),salesAttestation('I checked the documented outcome; this is not an AI inference')];
+ openForm('Request '+outcome.toLowerCase()+' closure',fields,p=>api('sales-close-request',{...p,deal:d.id,outcome,proposal:d.current_proposal?.id||'',attested:p.attested==='yes'}))
+}
+function salesReviewClose(d,r,action){
+ const fields=[el('p',r.outcome+' · '+r.source_ref+' · '+r.note),field('note','Manager review note','textarea')];
+ if(action==='APPROVE')fields.push(salesAttestation('I independently checked the recorded outcome and value'));
+ openForm(action==='APPROVE'?'Approve final closure':'Return closure request',fields,p=>api('sales-close-review',{...p,deal:d.id,request:r.id,action,attested:p.attested==='yes'}))
+}
+$('sales-refresh').onclick=refresh;$('sales-source-filter').onchange=renderSales;$('sales-stage-filter').onchange=renderSalesBoard;
 
 refresh();

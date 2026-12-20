@@ -24,3 +24,11 @@
 .email-editor textarea{min-height:210px}
 .email-history{border-top:1px solid var(--border);padding:10px 0;overflow-wrap:anywhere}.email-history summary{cursor:pointer;font-size:13px;font-weight:650}.email-history small,.email-history p,.email-history strong{display:block;margin-top:6px;font-size:12px}.email-activity-panel{margin-top:24px}
 @media(max-width:640px){.email-filters{width:100%}.email-filters select{width:100%}}
+/* Phase 7: commercial closing workspace and deal board. */
+.sales-summary-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.sales-summary h3{margin-bottom:14px}.sales-value-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.sales-value-pair div{background:#eef5fb;border-radius:10px;padding:13px}.sales-value-pair small,.sales-value-pair strong{display:block}.sales-value-pair strong{font-size:clamp(16px,2vw,25px);color:#2451b4;margin-top:5px;overflow-wrap:anywhere}.sales-value-pair small{font-size:11px}
+.sales-board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}.sales-column{min-height:180px}.sales-column .card strong{font-size:19px;color:#2451b4}.sales-column .card h3{overflow-wrap:anywhere}
+.sales-record{display:grid;gap:7px;border:1px solid var(--border);padding:13px;border-radius:9px;margin:10px 0 15px;overflow-wrap:anywhere}.sales-record p{white-space:pre-wrap;font-size:13px}.sales-record strong{color:#254e87}.sales-record .dossier-actions{margin:4px 0}
+@media(max-width:1100px){.sales-board{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){.sales-summary-grid,.sales-board{grid-template-columns:1fr}}
+.sales-loss{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:15px}.sales-loss>small{flex-basis:100%}
