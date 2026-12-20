@@ -49,7 +49,31 @@ def visible(db,user,lead):
 def is_synthetic(lead): return lead['source'] in ('Synthetic','Synthetic campaign')
 
 def active_handover(db,workspace,lead):
-    return db.execute("SELECT * FROM sales_handover WHERE workspace=? AND lead_id=? AND status IN ('PENDING','ACCEPTED')",(workspace,lead)).fetchone()
+    return db.execute("SELECT * FROM sales_handover WHERE workspace=? AND lead_id=? AND status IN ('PENDING','ACCEPTED') AND superseded_by_cycle=0",(workspace,lead)).fetchone()
+
+def open_cycle(db,workspace,lead):
+    return db.execute('SELECT * FROM opportunity_cycle WHERE workspace=? AND lead_id=? AND consumed_handover_id IS NULL',(workspace,lead)).fetchone()
+
+def reopen_for_opportunity(db,user,lead,reason):
+    """Explicit CEO/HEAD action to open a fresh renewal/repeat opportunity cycle after WON/LOST."""
+    if user['role'] not in {'CEO','HEAD'}: raise PermissionError()
+    reason=clean(reason,700)
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        row=visible(db,user,lead); ws=user['workspace']
+        if row['permission']=='BLOCKED': raise ValueError('Do-not-contact lead cannot be reopened')
+        h=active_handover(db,ws,lead)
+        if not h: raise ValueError('No closed handover to reopen')
+        deal=db.execute("SELECT id,stage FROM sales_deal WHERE workspace=? AND id=? AND stage IN ('WON','LOST')",(ws,h['id'])).fetchone()
+        if not deal: raise ValueError('Only a closed Won or Lost deal can start a new opportunity cycle')
+        now=int(time.time()); cid=uuid.uuid4().hex
+        db.execute('UPDATE sales_handover SET superseded_by_cycle=1 WHERE workspace=? AND id=?',(ws,h['id']))
+        db.execute("UPDATE lead SET stage='REVIEW',permission='UNKNOWN' WHERE workspace=? AND id=?",(ws,lead))
+        db.execute('INSERT INTO opportunity_cycle(workspace,id,lead_id,prior_deal_id,reason,opened_by,opened_at) VALUES(?,?,?,?,?,?,?)',
+                   (ws,cid,lead,deal['id'],reason,user['id'],now))
+        identity.audit(db,user,'OPPORTUNITY_CYCLE_OPENED',reason,lead)
+        db.commit(); return cid
+    except BaseException: db.rollback(); raise
 
 def apply_restriction(db,user,lead,now):
     """Internal transaction helper; caller must validate scope and record source evidence."""
@@ -142,8 +166,12 @@ def handover(db,user,lead,sales_id,note):
     db.execute('BEGIN IMMEDIATE')
     try:
         row=visible(db,user,lead); ws=user['workspace']
-        if db.execute("SELECT 1 FROM sales_deal d JOIN sales_handover h ON h.workspace=d.workspace AND h.id=d.id WHERE h.workspace=? AND h.lead_id=? AND d.stage IN ('WON','LOST')",(ws,lead)).fetchone(): raise ValueError('Closed opportunity cannot be reopened in this pilot')
+        cycle=open_cycle(db,ws,lead)
+        if not cycle and db.execute("SELECT 1 FROM sales_deal d JOIN sales_handover h ON h.workspace=d.workspace AND h.id=d.id WHERE h.workspace=? AND h.lead_id=? AND d.stage IN ('WON','LOST')",(ws,lead)).fetchone():
+            raise ValueError('Closed opportunity cannot be reopened in this pilot')
         r=latest_review(db,ws,lead); current=policy(db,ws)
+        if cycle and (not r or r['created']<cycle['opened_at']):
+            raise ValueError('Complete a fresh qualification review for the new opportunity cycle')
         if effective(row,r,current,active_handover(db,ws,lead))!='READY_FOR_HANDOVER': raise ValueError('Lead does not meet the current handover gates')
         if not is_synthetic(row) and identity.workspace_policy(db,ws)['require_two_person']:
             refs=json.loads(r['references_json'])
@@ -155,8 +183,10 @@ def handover(db,user,lead,sales_id,note):
                     raise PermissionError('Two-person review requires independent evidence approval')
         if not db.execute("SELECT 1 FROM member WHERE workspace=? AND id=? AND active=1 AND role='SALES'",(ws,sales_id)).fetchone(): raise ValueError('Select an active sales closer')
         ident=uuid.uuid4().hex; now=int(time.time())
-        db.execute('INSERT INTO sales_handover VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+        db.execute('INSERT INTO sales_handover(workspace,id,lead_id,review_id,sales_id,approved_by,approved_at,note,status,updated_at,resolution,superseded_by_cycle) VALUES(?,?,?,?,?,?,?,?,?,?,?,0)',
                    (ws,ident,lead,r['id'],sales_id,user['id'],now,note,'PENDING',now,''))
+        if cycle:
+            db.execute('UPDATE opportunity_cycle SET consumed_handover_id=? WHERE workspace=? AND id=?',(ident,ws,cycle['id']))
         db.execute("UPDATE lead SET stage='HANDOVER' WHERE workspace=? AND id=?",(ws,lead))
         # Detach research ownership when it becomes a sales opportunity.
         db.execute('DELETE FROM assignment WHERE workspace=? AND lead_id=?',(ws,lead))
@@ -199,7 +229,7 @@ def view(db,user,leads):
     handover_by_lead={}
     for h in db.execute("""SELECT h.*,m.name sales_name FROM sales_handover h
         JOIN member m ON m.workspace=h.workspace AND m.id=h.sales_id
-        WHERE h.workspace=? AND h.status IN ('PENDING','ACCEPTED')""",(ws,)):
+        WHERE h.workspace=? AND h.status IN ('PENDING','ACCEPTED') AND h.superseded_by_cycle=0""",(ws,)):
         if h['lead_id'] in lead_ids:
             handover_by_lead[h['lead_id']]=h
     evidence_by_lead={}

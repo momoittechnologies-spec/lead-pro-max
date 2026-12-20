@@ -306,6 +306,17 @@ class ResearchHTTP(unittest.TestCase):
         cdata=json.loads(craw)
         self.assertIn('previous_period',cdata)
         self.assertEqual(cdata['ai_quality'].get('USEFUL'),1)
+        # Static asset ETag / 304 Not Modified check.
+        st,hdrs,_=self.req('/style.css')
+        self.assertEqual(st,200)
+        etag=hdrs['ETag']
+        self.assertTrue(etag)
+        r=Request('http://127.0.0.1:'+str(self.server.server_port)+'/style.css',
+                  headers={'Host':'127.0.0.1:8765','If-None-Match':etag})
+        try:
+            with urlopen(r,timeout=5) as x: st304=x.status
+        except HTTPError as x: st304=x.code
+        self.assertEqual(st304,304)
 
     def login_with(self,user,password):
         status,headers,_=self.req('/api/login',{'username':user,'password':password})

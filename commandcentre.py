@@ -51,8 +51,8 @@ def snapshot(db, ws, source, days, now):
     reviews = scoped('qualification_review','lead_id,created,policy_version,references_json,score',suffix='ORDER BY rowid')
     latest = {r['lead_id']: r for r in reviews}
     evidence = {r['lead_id'] for r in scoped('lead_evidence','lead_id')}
-    handovers = by_id(scoped('sales_handover','id,lead_id,sales_id,status,approved_at'))
-    active = {h['lead_id']:h for h in handovers.values() if h['status'] in ('PENDING','ACCEPTED')}
+    handovers = by_id(scoped('sales_handover','id,lead_id,sales_id,status,approved_at,superseded_by_cycle'))
+    active = {h['lead_id']:h for h in handovers.values() if h['status'] in ('PENDING','ACCEPTED') and not h['superseded_by_cycle']}
     policy = q.policy(db,ws)
     qualifications = Counter(q.effective(l,latest.get(lid),policy,active.get(lid)) for lid,l in leads.items())
     assignments = [a for a in scoped('assignment','lead_id,member_id,due') if eligible(a['lead_id']) and members[a['member_id']]['active']]

@@ -26,11 +26,15 @@ def ensure_columns(db):
         ('lead','created_at','INTEGER'),
         ('campaign','query_offset','INTEGER NOT NULL DEFAULT 0 CHECK(query_offset BETWEEN 0 AND 500)'),
         ('campaign','include_subclasses','INTEGER NOT NULL DEFAULT 0 CHECK(include_subclasses IN (0,1))'),
+        ('sales_handover','superseded_by_cycle','INTEGER NOT NULL DEFAULT 0 CHECK(superseded_by_cycle IN (0,1))'),
     ]
     for table,col,definition in migrations:
         cols={r[1] for r in db.execute(f'PRAGMA table_info({table})')}
         if col not in cols:
             db.execute(f'ALTER TABLE {table} ADD COLUMN {col} {definition}')
+            if (table,col)==('sales_handover','superseded_by_cycle'):
+                db.execute('DROP INDEX IF EXISTS one_active_handover')
+                db.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_active_handover ON sales_handover(workspace,lead_id) WHERE status IN ('PENDING','ACCEPTED') AND superseded_by_cycle=0")
 
 def connect(path):
     db = sqlite3.connect(path, timeout=10.0)
@@ -151,7 +155,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self.guard(): return self.respond(403,{'error':'Forbidden'})
         files={'/':('index.html','text/html; charset=utf-8'),'/logo.png':('logo.png','image/png'),'/app.js':('app.js','text/javascript; charset=utf-8'),'/style.css':('style.css','text/css; charset=utf-8')}
         if self.path in files:
-            name,mime=files[self.path]; return self.respond(200,(ROOT/name).read_bytes(),mime)
+            name,mime=files[self.path]; payload=(ROOT/name).read_bytes()
+            if name in ('logo.png','style.css','app.js'):
+                import hashlib
+                etag='"'+hashlib.sha256(payload).hexdigest()[:16]+'"'
+                if self.headers.get('If-None-Match')==etag:
+                    self.send_response(304); self.send_header('ETag',etag); self.send_header('Cache-Control','no-cache'); self.end_headers(); return
+                return self.respond(200,payload,mime,extra_headers={'ETag':etag,'Cache-Control':'no-cache'})
+            return self.respond(200,payload,mime)
         try: path=urlsplit(self.path)
         except ValueError: return self.respond(400,{'error':'Invalid request path'})
         valid_sections={'/api/section/'+s for s in ('bootstrap','leads','research','qualification','workstation','email','sales','activity','team')}
@@ -335,6 +346,8 @@ class Handler(BaseHTTPRequestHandler):
                     qualification.handover(db,user,data['lead'],data['sales_id'],data['note'])
                 elif self.path=='/api/handover-resolve':
                     qualification.resolve_handover(db,user,data['lead'],data['action'],data['note'])
+                elif self.path=='/api/opportunity-reopen':
+                    qualification.reopen_for_opportunity(db,user,data['lead'],data['reason'])
                 elif self.path=='/api/task-create':
                     workstation.create_task(db,user,data['lead'],data['kind'],data['title'],data['details'],data['due'])
                 elif self.path=='/api/task-reschedule':

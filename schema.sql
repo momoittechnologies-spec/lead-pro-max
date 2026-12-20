@@ -107,6 +107,7 @@ CREATE TABLE IF NOT EXISTS sales_handover (
  approved_at INTEGER NOT NULL, note TEXT NOT NULL,
  status TEXT NOT NULL CHECK(status IN ('PENDING','ACCEPTED','RETURNED','CANCELLED')),
  updated_at INTEGER NOT NULL, resolution TEXT NOT NULL DEFAULT '',
+ superseded_by_cycle INTEGER NOT NULL DEFAULT 0 CHECK(superseded_by_cycle IN (0,1)),
  PRIMARY KEY(workspace,id),
  FOREIGN KEY(workspace,lead_id) REFERENCES lead(workspace,id),
  FOREIGN KEY(workspace,review_id) REFERENCES qualification_review(workspace,id),
@@ -114,7 +115,7 @@ CREATE TABLE IF NOT EXISTS sales_handover (
  FOREIGN KEY(workspace,approved_by) REFERENCES member(workspace,id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_handover ON sales_handover(workspace,lead_id)
- WHERE status IN ('PENDING','ACCEPTED');
+ WHERE status IN ('PENDING','ACCEPTED') AND superseded_by_cycle=0;
 CREATE INDEX IF NOT EXISTS evidence_by_lead ON lead_evidence(workspace,lead_id);
 CREATE INDEX IF NOT EXISTS review_by_lead ON qualification_review(workspace,lead_id);
 
@@ -465,3 +466,17 @@ CREATE TRIGGER IF NOT EXISTS ai_feedback_immutable_u BEFORE UPDATE ON ai_feedbac
 BEGIN SELECT RAISE(ABORT,'Immutable AI feedback ledger'); END;
 CREATE TRIGGER IF NOT EXISTS ai_feedback_immutable_d BEFORE DELETE ON ai_feedback
 BEGIN SELECT RAISE(ABORT,'Immutable AI feedback ledger'); END;
+
+-- Phase 12A: explicit renewal / repeat-opportunity cycles after terminal WON/LOST deals.
+CREATE TABLE IF NOT EXISTS opportunity_cycle (
+ workspace TEXT NOT NULL, id TEXT NOT NULL, lead_id TEXT NOT NULL,
+ prior_deal_id TEXT NOT NULL, reason TEXT NOT NULL,
+ opened_by TEXT NOT NULL, opened_at INTEGER NOT NULL,
+ consumed_handover_id TEXT,
+ PRIMARY KEY(workspace,id),
+ FOREIGN KEY(workspace,lead_id) REFERENCES lead(workspace,id),
+ FOREIGN KEY(workspace,prior_deal_id) REFERENCES sales_deal(workspace,id),
+ FOREIGN KEY(workspace,opened_by) REFERENCES member(workspace,id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_opportunity_cycle ON opportunity_cycle(workspace,lead_id)
+ WHERE consumed_handover_id IS NULL;
