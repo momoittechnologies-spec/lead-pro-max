@@ -90,7 +90,10 @@ async function bridge(req,env,path,now){
 async function handle(req,env){
  const url=new URL(req.url),path=url.pathname,now=nowSeconds();
  if(!configured(env))return fail(503,'Office relay not configured');
- if(url.origin!==env.PUBLIC_ORIGIN||url.search)return fail(404,'Not found');
+ if(url.origin!==env.PUBLIC_ORIGIN)return fail(404,'Not found');
+ // Shared links may receive tracking parameters. Ignore them only on the public HTML page.
+ // All API and asset routes keep the original strict query-string rejection.
+ if(url.search&&!(req.method==='GET'&&path==='/'))return fail(404,'Not found');
  if(path.startsWith('/api/bridge/'))return bridge(req,env,path,now);
  if(req.method==='GET'){
   if(path==='/')return response(HTML,200,'text/html; charset=utf-8');
