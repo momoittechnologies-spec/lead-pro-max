@@ -39,9 +39,10 @@ def validate_text(subject,body):
     subject=qualification.clean(subject,160);body=qualification.clean(body,1800)
     if any(c in subject for c in '\r\n') or any(ord(c)<32 and c not in '\n\t' for c in body) or any(ord(c)<32 for c in subject):
         raise ValueError('Plain-text subject and body required')
-    # No address collection, tracking, links or HTML. Human redaction remains mandatory.
-    if re.search(r'https?://|www\.|[\w.+-]+@[\w.-]+\.[a-z]{2,}|<[^>]+>',subject+' '+body,re.I):
-        raise ValueError('Keep drafts as redacted plain text without links or addresses')
+    # No address collection, tracking, links, phone numbers or HTML markup. Human redaction remains mandatory.
+    combined=subject+' '+body
+    if re.search(r'https?://|www\.|mailto:|[\w.+-]+@[\w.-]+\.[a-z]{2,}|</?[a-z][a-z0-9-]*(?:\s[^>]*)?/?>|<!--|(?<!\w)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\w)',combined,re.I):
+        raise ValueError('Keep drafts as redacted plain text without links, phone numbers, markup or addresses')
     return subject,body
 
 def template_text(c,lead):

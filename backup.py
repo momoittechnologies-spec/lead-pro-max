@@ -53,12 +53,15 @@ def copy_db(source,destination,*,restore=False):
                     out.execute("UPDATE bridge_runtime SET state='STOPPED',last_sync=NULL,error=''")
                 out.commit()
                 verify(out)
-        with open(temp,'rb') as f:
+        # Open read-write so os.fsync() works on Windows (MSVC _commit rejects 'rb').
+        with open(temp,'r+b') as f:
             os.fsync(f.fileno())
         # Exclusive hard link publishes the completed file without replacing an existing one.
         # If the filesystem does not support hard links, fail rather than write a partial copy.
         os.link(temp,destination)
         return destination
+    except OSError as exc:
+        raise OSError(f'Backup copy failed ({exc.errno}): {exc.strerror or type(exc).__name__}') from exc
     finally:
         Path(temp).unlink(missing_ok=True)
 

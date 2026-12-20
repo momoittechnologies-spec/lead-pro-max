@@ -46,11 +46,14 @@ function renderResearch(){
  $('ideal-client').textContent=p?.ideal_client||'Define your target customers.';
  $('edit-profile').hidden=!['CEO','HEAD'].includes(state.user.role);
  $('new-campaign').disabled=!p;
- const w=r.worker, recent=w&&Math.floor(Date.now()/1000)-w.updated<330&&w.state!=='STOPPED';
- $('worker-status').textContent=recent?w.state.replaceAll('_',' '):'Offline';
- $('worker-status').className=recent&&w.state!=='PAUSED_OUTSIDE_HOURS'?'tag':'tag warn';
- $('worker-detail').textContent=w?w.mode+' · Last heartbeat '+new Date(w.updated*1000).toLocaleString():'Start the worker on the office PC.';
- $('worker-sidebar').textContent=recent?'Worker '+w.state.toLowerCase().replaceAll('_',' '):'Worker offline';
+ const w=r.worker, now=state.as_of??Math.floor(Date.now()/1000), age=w?now-w.updated:null;
+ const status=!w?'NO_HEARTBEAT':age<0?'CLOCK_SKEW':w.state==='STOPPED'?'STOPPED':age>180?'STALE':w.state==='PAUSED_OUTSIDE_HOURS'?'PAUSED':'RECENT_HEARTBEAT';
+ const recent=status==='RECENT_HEARTBEAT'||status==='PAUSED';
+ const label=status==='RECENT_HEARTBEAT'?w.state.replaceAll('_',' '):status==='PAUSED'?'Paused outside hours':status==='CLOCK_SKEW'?'Clock skew':status==='STALE'?'Stale (>180s)':'Offline';
+ $('worker-status').textContent=label;
+ $('worker-status').className=status==='RECENT_HEARTBEAT'?'tag':'tag warn';
+ $('worker-detail').textContent=w?w.mode+' · Last heartbeat '+istStamp(w.updated):'Start the worker on the office PC.';
+ $('worker-sidebar').textContent=status==='RECENT_HEARTBEAT'?'Worker '+w.state.toLowerCase().replaceAll('_',' '):'Worker '+label.toLowerCase();
  $('campaigns').replaceChildren();
  if(!r.campaigns.length)$('campaigns').append(el('p','No campaigns yet. Create a synthetic campaign to try the workflow.','empty'));
  for(const c of r.campaigns){

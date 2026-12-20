@@ -195,9 +195,12 @@ def backup_if_due(db,workspace,source,now):
         backup.create(source)
         mark(db,workspace,last_backup=int(time.time()),backup_status='OK')
         print('Daily local backup verified.',flush=True)
-    except Exception:
+    except Exception as exc:
         mark(db,workspace,backup_status='ERROR')
-        print('Local backup failed. Check free space and backup directory.',flush=True)
+        reason=f'{type(exc).__name__}'
+        if isinstance(exc,OSError) and exc.errno is not None:
+            reason+=f' (errno {exc.errno})'
+        print(f'Local backup failed ({reason}). Check disk space, permissions and backup directory.',flush=True)
 
 def run(cfg,once=False):
     if not DB.is_file():

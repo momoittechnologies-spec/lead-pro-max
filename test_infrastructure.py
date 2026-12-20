@@ -1,4 +1,5 @@
 """Offline infrastructure tests: no real cloud or model requests."""
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 import json
@@ -106,7 +107,7 @@ class Infrastructure(unittest.TestCase):
         # Original data remains accessible, and restore creates a separate verified file.
         staged=self.root/'restored.sqlite'
         backup.stage_restore(second,staged)
-        with sqlite3.connect(staged) as r:
+        with closing(sqlite3.connect(staged)) as r:
             self.assertEqual(r.execute('SELECT count(*) FROM session').fetchone()[0],0)
             self.assertEqual(r.execute('SELECT count(*) FROM bridge_import').fetchone()[0],1)
             self.assertEqual(r.execute('PRAGMA integrity_check').fetchone()[0],'ok')

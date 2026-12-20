@@ -56,8 +56,8 @@ class SalesDesk(unittest.TestCase):
     def test_migration_existing_accepted_deal(self):
         self.db.execute('DROP TRIGGER sales_accepted_deal')
         d=self.handover();self.assertIsNone(self.row(d))
-        self.db.executescript((ROOT/'schema.sql').read_text());self.assertEqual(self.row(d)['stage'],'DISCOVERY')
-        self.db.executescript((ROOT/'schema.sql').read_text())
+        self.db.executescript((ROOT/'schema.sql').read_text(encoding='utf-8'));self.assertEqual(self.row(d)['stage'],'DISCOVERY')
+        self.db.executescript((ROOT/'schema.sql').read_text(encoding='utf-8'))
         self.assertEqual(self.db.execute('SELECT count(*) FROM sales_deal WHERE id=?',(d,)).fetchone()[0],1)
     def test_requirements_and_revision(self):
         d=self.handover()
@@ -81,6 +81,7 @@ class SalesDesk(unittest.TestCase):
         d=self.handover();self.req(d)
         for value in ('0','-2','1.234','1,200','1e5',12.3,'10000000001.00'):
             with self.assertRaises(ValueError): self.quote(d,amount=value)
+        self.assertEqual(s.parse_amount(' 1234.50 '),123450)
         with self.assertRaises(ValueError):self.quote(d,valid=w.day(self.now-86400))
         p=self.quote(d)
         with self.assertRaises(PermissionError):s.proposal_transition(self.db,self.ceo,d,p,'APPROVE','Not submitted',True,self.now)

@@ -19,7 +19,7 @@ def connect(path):
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
     db.execute("PRAGMA busy_timeout=5000")
-    db.executescript((ROOT / "schema.sql").read_text())
+    db.executescript((ROOT / "schema.sql").read_text(encoding='utf-8'))
     return db
 
 def seed(db):
@@ -89,10 +89,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(400,{'error':'Invalid reporting filters'})
             return self.respond(200,report)
         leads=identity.board(db,user)
-        ids={r['id'] for r in leads}
-        activity=[] if user['role']=='HR' else [dict(r) for r in db.execute('''SELECT a.lead_id,a.event,a.detail,a.created,m.name actor FROM activity a
-           JOIN member m ON m.workspace=a.workspace AND m.id=a.actor WHERE a.workspace=? ORDER BY a.id DESC LIMIT 100''',(user['workspace'],)) if (r['lead_id'] in ids or (r['lead_id'] is None and user['role']=='CEO')) and (user['role'] in identity.MANAGERS or not r['event'].startswith('SALES_'))]
-        return self.respond(200,{'user':dict(user),'leads':leads,'team':identity.team(db,user),'activity':activity,'research':research.campaign_view(db,user),'reports':research.reports(db,user,leads),'qualification':qualification.view(db,user,leads),'workstation':workstation.view(db,user),'email':emaildesk.view(db,user),'sales':salesdesk.view(db,user)})
+        now_ts=int(time.time())
+        if user['role']=='HR':
+            activity=[]
+        elif user['role']=='CEO':
+            activity=[dict(r) for r in db.execute('''SELECT a.lead_id,a.event,a.detail,a.created,m.name actor FROM activity a
+               JOIN member m ON m.workspace=a.workspace AND m.id=a.actor
+               WHERE a.workspace=? ORDER BY a.id DESC LIMIT 100''',(user['workspace'],))]
+        else:
+            ids=sorted(r['id'] for r in leads)
+            if not ids:
+                activity=[]
+            else:
+                placeholders=','.join('?'*len(ids))
+                sales_filter='' if user['role'] in identity.MANAGERS else " AND a.event NOT LIKE 'SALES_%'"
+                activity=[dict(r) for r in db.execute(f'''SELECT a.lead_id,a.event,a.detail,a.created,m.name actor FROM activity a
+                   JOIN member m ON m.workspace=a.workspace AND m.id=a.actor
+                   WHERE a.workspace=? AND a.lead_id IN ({placeholders}){sales_filter}
+                   ORDER BY a.id DESC LIMIT 100''',[user['workspace'],*ids])]
+        return self.respond(200,{'as_of':now_ts,'user':dict(user),'leads':leads,'team':identity.team(db,user),'activity':activity,'research':research.campaign_view(db,user),'reports':research.reports(db,user,leads),'qualification':qualification.view(db,user,leads),'workstation':workstation.view(db,user),'email':emaildesk.view(db,user),'sales':salesdesk.view(db,user)})
 
     def do_POST(self):
         if not self.guard(True): return self.respond(403,{'error':'Forbidden'})
@@ -187,7 +202,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(200,{'ok':True})
         except PermissionError: return self.respond(403,{'error':'Action not permitted.'})
         except sqlite3.IntegrityError: return self.respond(409,{'error':'Record conflicts with existing data.'})
-        except (ValueError,TypeError,KeyError,AttributeError): return self.respond(400,{'error':'Invalid input. Check all fields and try again.'})
+        except ValueError as exc:
+            msg=str(exc).strip()
+            safe=msg if (msg and len(msg)<=160 and '\n' not in msg and 'SQL' not in msg.upper() and 'JSON' not in msg.upper() and 'Expecting' not in msg and 'invalid literal' not in msg) else 'Invalid input. Check all fields and try again.'
+            return self.respond(400,{'error':safe})
+        except (TypeError,KeyError,AttributeError): return self.respond(400,{'error':'Invalid input. Check all fields and try again.'})
 
 if __name__ == '__main__':
     (ROOT/'.data').mkdir(exist_ok=True)

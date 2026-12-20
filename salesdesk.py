@@ -113,7 +113,9 @@ def meeting_change(db,user,deal,meeting,action,note,due=None,attested=False,now=
 
 def parse_amount(value):
     # Exact INR paise. No float rounding, no taxes or currency conversion.
-    if not isinstance(value,str) or not re.fullmatch(r'[0-9]{1,11}(?:\.[0-9]{1,2})?',value): raise ValueError('INR amount with at most two decimal places required')
+    if not isinstance(value,str): raise ValueError('INR amount with at most two decimal places required')
+    value=value.strip()
+    if not re.fullmatch(r'[0-9]{1,11}(?:\.[0-9]{1,2})?',value): raise ValueError('INR amount with at most two decimal places required')
     rupees,_,paise=value.partition('.')
     minor=int(rupees)*100+int(paise.ljust(2,'0') or '0')
     if not 1<=minor<=1000000000000: raise ValueError('Amount out of range')

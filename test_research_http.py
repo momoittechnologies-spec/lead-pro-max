@@ -196,3 +196,22 @@ class ResearchHTTP(unittest.TestCase):
         self.assertEqual(result['deals'][0]['stage'],'WON');self.assertEqual(result['synthetic']['won_minor'],1000025);self.assertEqual(result['organisations']['won_minor'],0)
         h,hc,office=self.login('hr1');self.assertIsNone(office['sales'])
         self.assertEqual(self.req('/api/sales-requirement',requirement,h,hc)[0],403)
+
+    def test_activity_visibility_past_100_and_safe_errors(self):
+        c,csrf,office=self.login('ceo')
+        exec_id=next(m['id'] for m in office['team'] if m['username']=='exec1')
+        self.assertEqual(self.req('/api/assign',{'lead':'0','member':exec_id,'due':workstation.day(time.time()),'reason':'Old visible event'},c,csrf)[0],200)
+        db=connect(self.path)
+        try:
+            with db:
+                ceo_id=db.execute("SELECT id FROM member WHERE username='ceo'").fetchone()[0]
+                for i in range(110):
+                    db.execute("INSERT INTO activity(workspace,lead_id,actor,event,detail,created) VALUES('demo',NULL,?,'SYS_NOTE',?,?)",(ceo_id,f'Noise {i}',int(time.time())))
+        finally: db.close()
+        e,_,ex_office=self.login('exec1')
+        self.assertTrue(any(a['lead_id']=='0' and a['event']=='ASSIGNED' for a in ex_office['activity']))
+        self.assertIsInstance(ex_office['as_of'],int)
+        # Domain ValueError messages should surface clearly without internal leaks.
+        status,_,raw=self.req('/api/qualification-policy',{'weights':{'FIT':50,'NEED':0,'ENGAGEMENT':0,'AUTHORITY':0,'BUDGET':0,'TIMELINE':0},'threshold':75},c,csrf)
+        self.assertEqual(status,400)
+        self.assertIn('100',json.loads(raw)['error'])
