@@ -103,6 +103,8 @@ test('expired retry exhaustion, same ID review recovery and cancellation only be
 test('snapshot whitelist, optional organisation aggregate, timestamp order and no secret leakage',async t=>{
  const f=fixture(t);const h=await f.login();const s=snapshot(f.now());
  assert.equal(validateSnapshot(s,f.now()),true);
+ assert.equal(validateSnapshot({...s,backup_status:'ERROR',bridge_error:'AUTH',imported_requests:4},f.now()),true);
+ assert.equal(validateSnapshot({...s,backup_status:'BAD'},f.now()),false);
  for(const invalid of [{...s,lead_names:['test']},{...s,synthetic:{...s.synthetic,body:'private'}},{...s,organisation:{...metrics,won:-1}},{...s,observed:f.now()-601},{...s,worker:{...s.worker,state:'CUSTOM'}}]){
   assert.equal((await f.machine('snapshot',invalid)).status,400);
  }

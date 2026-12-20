@@ -1,7 +1,7 @@
 # Copy to wrangler.toml. Use a NEW dedicated Worker and D1 database.
 name = "leadpromax-office"
 main = "worker.mjs"
-compatibility_date = "2026-12-01"
+compatibility_date = "2026-12-20"
 workers_dev = true
 preview_urls = false
 
@@ -15,4 +15,12 @@ database_id = "REPLACE-WITH-NEW-D1-ID"
 migrations_dir = "migrations"
 
 [observability]
-enabled = false
+enabled = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.1

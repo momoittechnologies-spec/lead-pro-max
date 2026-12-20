@@ -43,8 +43,8 @@ function render(d){
  const x=d.snapshot?.data,age=d.snapshot?d.now-d.snapshot.received:null;
  const offline=age===null||age<0||age>360||!x||d.now-x.observed>360||x.bridge_state==='STOPPED';
  $('last-sync').textContent=d.snapshot?'Snapshot as of '+stamp(x.observed)+' · Received '+stamp(d.snapshot.received)+(offline?' · Offline or stale':' · Recent bridge contact'):'No office snapshot yet. Cloud queue is available.';
- $('office-state').replaceChildren(card('Office bridge',offline?'Offline / unreported':label(x.bridge_state),'Heartbeat is not GPU verification'),card('Local worker mode',x?x.bridge_mode:'Unknown',x?.worker?label(x.worker.state)+' · '+stamp(x.worker.updated):'No worker heartbeat'),card('Active staff',x?x.active_members:'—','Last published count'),card('Local backup',x?.backup_at?stamp(x.backup_at):'Not reported','Local copy; not cloud backup'));
- $('pending').textContent=d.pending+' / 5 pending';
+ $('office-state').replaceChildren(card('Office bridge',offline?'Offline / unreported':label(x.bridge_state),x?.bridge_error?'Issue: '+label(x.bridge_error):'Heartbeat is not GPU verification'),card('Local worker mode',x?x.bridge_mode:'Unknown',x?.worker?label(x.worker.state)+' · '+stamp(x.worker.updated):'No worker heartbeat'),card('Active staff',x?x.active_members:'—',typeof x?.imported_requests==='number'?x.imported_requests+' remote imports':'Last published count'),card('Local backup',x?.backup_status==='ERROR'?'ERROR — Check PC':x?.backup_at?stamp(x.backup_at):'Not reported',x?.backup_status==='ERROR'?'Run Start-Backup.cmd on office PC':'Local copy; not cloud backup'));
+ $('pending').textContent=d.pending+' / 5 pending'+(d.queue_total>=4000?' · Queue '+d.queue_total+'/5000':'');
  showStats();$('requests').replaceChildren();
  if(!d.requests.length)$('requests').append(el('p','No remote requests yet.','empty'));
  for(const r of d.requests){const p=card(label(r.state),label(r.sector),r.limit_count+' max · '+stamp(r.created)+' · Attempts '+r.attempts);

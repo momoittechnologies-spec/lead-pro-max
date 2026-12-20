@@ -22,7 +22,7 @@ from processlock import worker_lock
 
 CONFIG=ROOT/'.data'/'bridge.json'
 DB=ROOT/'.data'/'demo.sqlite'
-ORIGIN=re.compile(r'https://leadpromax-office\.[a-z0-9-]+\.workers\.dev\Z')
+ORIGIN=re.compile(r'https://[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}\Z')
 HEX=re.compile(r'[a-f0-9]{64}\Z')
 ID=re.compile(r'[a-f0-9]{32}\Z')
 SYNC_EVERY=120
@@ -150,9 +150,12 @@ def build_snapshot(db,workspace,cfg,state,now=None):
         demo=commandcentre.view(db,user,'SYNTHETIC',30,now)
         org=commandcentre.view(db,user,'ORG',30,now) if cfg['share_organisation'] else None
         hb=db.execute('SELECT mode,state,updated FROM worker_heartbeat WHERE workspace=?',(workspace,)).fetchone()
+        rt=runtime(db,workspace)
+        imports=db.execute('SELECT count(*) FROM bridge_import WHERE workspace=?',(workspace,)).fetchone()[0]
         return dict(observed=now,bridge_mode=cfg['mode'],bridge_state=state,worker=dict(hb) if hb else None,
           synthetic=aggregate(demo),organisation=aggregate(org) if org is not None else None,
-          active_members=demo['headcount']['active'],backup_at=runtime(db,workspace)['last_backup'])
+          active_members=demo['headcount']['active'],backup_at=rt['last_backup'],
+          backup_status=rt['backup_status'],bridge_error=rt['error'],imported_requests=imports)
     finally:
         db.rollback()
 

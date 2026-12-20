@@ -105,7 +105,15 @@ Follow the **[Phase 9 deployment and pairing runbook](cloud/DEPLOYMENT.md)**. De
 
 ## Developer checks
 
-Run `python -m unittest -v` from this folder. The tests use temporary or in-memory data, mocked model responses and local HTTP only. Browser rendering could not be smoke-tested in the development environment because the Chromium executable is missing. JavaScript syntax and HTML element IDs were checked.
+Run `python -m unittest -v` from this folder, or `.\Verify-All.ps1` for the full offline verification suite (Python tests, `python worker.py --diagnose`, JS syntax checks, PowerShell syntax check, and `cloud/test_worker.mjs` on Node 22.13+). The tests use temporary or in-memory data, mocked model responses and local HTTP only. Browser rendering could not be smoke-tested in the development environment because the Chromium executable is missing. JavaScript syntax and HTML element IDs were checked.
+
+## Phase 10 · Hardening, diagnostics & UX upgrades
+
+- **Windows backup fix:** fixed `backup.py` `os.fsync()` file mode (`r+b`) so automated daily backups, `Start-Backup.cmd`, and `stage-restore` work reliably on Windows NTFS; `bridge.py` reports safe error diagnostics on failure.
+- **Security & concurrency:** `office.py` uses `ThreadingHTTPServer` with socket timeouts, SQLite WAL mode, strict JSON parsing (`NaN`/`Infinity` rejected), `Referrer-Policy` / `Permissions-Policy` headers, per-username exponential login backoff, login/logout audit events, self-service password change, CEO password reset/session revocation, HR peer-deactivation guard, database-level immutability triggers on audit/evidence/event ledgers, optional two-person Segregation of Duties (`workspace_policy`), and best-effort NTFS ACL restriction (`icacls`) on `.data/` and `.data/bridge.json`.
+- **Performance & worker fairness:** eliminated N+1 SQL queries in qualification, email, workstation, and sales views; added missing indexes and paginated `/api/section/*` endpoints; updated `worker.py` with fair round-robin scheduling and adaptive sleep (1s while busy, 15s idle).
+- **Research & local AI:** added `python worker.py --diagnose` (with optional `--check-live`), loopback-only `.data/worker.json` tuning (`keep_alive='5m'`), `<think>` leak detection, richer Wikidata queries (`schema:description`, district/area, optional subclass/offset, curated multi-region registry), 20 fictional fixtures per sector, manual organisation intake, expanded English/Telugu stop hints, `Start-Research-Live.cmd`, and local `ai_feedback` benchmarking.
+- **UI & Office Connect:** hash routing, dossier `← Back` navigation, deactivation impact counts, consistent IST timestamps, live email word counter, inline SVG Command Centre trend chart, printable internal deal summary, Web Crypto `timingSafeEqual`, enabled Worker logs/traces in `cloud/wrangler.jsonc.example` and `cloud/wrangler.toml.example`, structured error logging, and backup/bridge health reporting in cloud snapshots. Outbound delivery and voice agents remain disabled.
 
 ## Boundaries
 

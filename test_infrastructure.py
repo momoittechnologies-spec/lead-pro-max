@@ -88,9 +88,11 @@ class Infrastructure(unittest.TestCase):
     def test_config_scope_and_file_lock(self):
         cfg_path=self.root/'cfg.json';cfg_path.write_text(json.dumps(self.cfg))
         self.assertEqual(bridge.config_read(cfg_path),self.cfg)
-        for origin in ('http://leadpromax-office.test-account.workers.dev','https://evil.com','https://leadpromax-office.test-account.workers.dev/abc','https://leadpromax-office.test-account.workers.dev@evil.com'):
+        for origin in ('http://leadpromax-office.test-account.workers.dev','https://localhost','https://leadpromax-office.test-account.workers.dev/abc','https://leadpromax-office.test-account.workers.dev@evil.com'):
             cfg_path.write_text(json.dumps(self.cfg|{'origin':origin}))
             with self.assertRaises(ValueError):bridge.config_read(cfg_path)
+        cfg_path.write_text(json.dumps(self.cfg|{'origin':'https://office.momoittechnologies.com'}))
+        self.assertEqual(bridge.config_read(cfg_path)['origin'],'https://office.momoittechnologies.com')
         lock=self.root/'worker.lock'
         with worker_lock(lock):
             with self.assertRaises(RuntimeError):
