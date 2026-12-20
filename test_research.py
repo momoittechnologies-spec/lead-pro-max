@@ -1,0 +1,130 @@
+import json, unittest
+from datetime import datetime, timezone
+from unittest.mock import patch
+from office import connect, seed
+import research, worker
+
+class Research(unittest.TestCase):
+    def setUp(self):
+        self.db=connect(':memory:'); self.addCleanup(self.db.close)
+        seed(self.db); research.ensure_profile(self.db,'demo')
+        self.manager={'workspace':'demo','role':'CEO','id':'ceo'}
+        self.hr={'workspace':'demo','role':'HR','id':'hr'}
+        # Policy tests need valid actors for activity FK without hashing unrelated logins.
+        with self.db:
+            for u in (self.manager,self.hr):
+                self.db.execute('INSERT INTO member(workspace,id,username,name,role,salt,password_hash) VALUES(?,?,?,?,?,?,?)',
+                    ('demo',u['id'],u['id'],u['id'],u['role'],'unused','unused'))
+            self.db.execute("INSERT INTO workspace VALUES('other','Other')")
+        research.ensure_profile(self.db,'other')
+    def campaign(self,source='DEMO'):
+        return research.create_campaign(self.db,self.manager,'Test','HEALTHCARE',source,10)
+    def discover(self,now=1):
+        cid=self.campaign()
+        c=research.claim_campaign(self.db,'demo','DEMO',now)
+        self.assertEqual(c['id'],cid)
+        self.assertTrue(research.finish_campaign(self.db,'demo',c['token'],research.discover(c),now+1))
+        return cid
+    def test_profile_permissions_and_snapshot(self):
+        with self.assertRaises(PermissionError): research.save_profile(self.db,self.hr,'x','a','b')
+        self.campaign()
+        research.save_profile(self.db,self.manager,'MOMO','New service','New market')
+        c=research.claim_campaign(self.db,'demo','DEMO',1)
+        self.assertIn('Custom software',json.loads(c['profile'])['services'])
+        self.assertNotIn('New service',json.loads(c['profile'])['services'])
+        self.assertIsNone(research.campaign_view(self.db,self.hr))
+        with self.assertRaises(PermissionError): research.create_campaign(self.db,self.hr,'x','HEALTHCARE','DEMO',1)
+    def test_mode_scope_and_pending_limit(self):
+        self.campaign('WIKIDATA')
+        self.assertIsNone(research.claim_campaign(self.db,'other','WIKIDATA',1))
+        self.assertIsNone(research.claim_campaign(self.db,'demo','DEMO',1))
+        with self.assertRaises(ValueError): self.campaign('WIKIDATA')
+        self.assertIsNotNone(research.claim_campaign(self.db,'demo','WIKIDATA',1))
+    def test_interrupted_campaign_and_stale_completion(self):
+        self.campaign(); old=research.claim_campaign(self.db,'demo','DEMO',1)
+        self.assertIsNone(research.claim_campaign(self.db,'demo','DEMO',300))
+        new=research.claim_campaign(self.db,'demo','DEMO',301)
+        records=research.discover(new)
+        self.assertFalse(research.finish_campaign(self.db,'demo',old['token'],records,302))
+        self.assertTrue(research.finish_campaign(self.db,'demo',new['token'],records,302))
+        self.assertFalse(research.finish_campaign(self.db,'demo',new['token'],records,303))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM research_input').fetchone()[0],2)
+    def test_discovery_duplicate_preserves_block(self):
+        self.discover()
+        self.db.execute("UPDATE lead SET permission='BLOCKED' WHERE id='demo:clinic-a'")
+        self.db.commit()
+        self.discover(3)
+        self.assertEqual(self.db.execute("SELECT permission FROM lead WHERE id='demo:clinic-a'").fetchone()[0],'BLOCKED')
+        self.assertEqual(self.db.execute('SELECT count(*) FROM research_input').fetchone()[0],2)
+    def test_simulated_e2e(self):
+        self.campaign()
+        self.assertIn('2 matches',worker.step(self.db,'demo','demo',lambda:1))
+        self.assertIn('HUMAN_REVIEW_REQUIRED',worker.step(self.db,'demo','demo',lambda:2))
+        self.assertIn('HUMAN_REVIEW_REQUIRED',worker.step(self.db,'demo','demo',lambda:3))
+        self.assertEqual(worker.step(self.db,'demo','demo',lambda:4),'idle')
+        rows=self.db.execute("SELECT l.permission,l.stage,j.result FROM lead l JOIN job j ON l.workspace=j.workspace AND l.id=j.lead WHERE l.id LIKE 'demo:%'").fetchall()
+        self.assertEqual(len(rows),2)
+        for l in rows:
+            r=json.loads(l['result'])
+            self.assertEqual((l['permission'],l['stage'],r['sales_readiness'],r['model']),('UNKNOWN','RESEARCH','UNKNOWN','SIMULATED'))
+        self.assertEqual(research.campaign_view(self.db,self.manager)['campaigns'][0]['analysed'],2)
+    def test_qwen_adapter_mock_and_invalid_output(self):
+        self.discover()
+        j=research.claim_research(self.db,'demo','DEMO',3)
+        payload={'service':'ERP and CRM','evidence_quote':j['evidence'],'research_question':'What existing software is documented?'}
+        with patch('research.request_json',return_value={'done':True,'done_reason':'stop','response':json.dumps(payload)}) as call:
+            r=research.analyse(j,'local-ai')
+            body=json.loads(call.call_args.kwargs['data'])
+            self.assertEqual((body['model'],body['stream'],body['think']),('qwen3:4b',False,False))
+            self.assertEqual(r['sales_readiness'],'UNKNOWN')
+        payload['evidence_quote']='fabricated quote'
+        with self.assertRaises(ValueError): research.validate_model(payload,j,json.loads(j['profile']),'local-ai')
+        payload['evidence_quote']=j['evidence']; payload['service']='Invented service'
+        with self.assertRaises(ValueError): research.validate_model(payload,j,json.loads(j['profile']),'local-ai')
+    def test_failure_requires_manual_retry(self):
+        self.discover()
+        with patch('research.analyse',side_effect=ValueError('bad output')):
+            self.assertEqual(worker.step(self.db,'demo','demo',lambda:3),'research: ERROR')
+        failed=self.db.execute("SELECT lead FROM job WHERE result LIKE '%ERROR%'").fetchone()[0]
+        with self.assertRaises(PermissionError): research.retry_research(self.db,self.hr,failed)
+        research.retry_research(self.db,self.manager,failed)
+        self.assertEqual(self.db.execute('SELECT state FROM job WHERE lead=?',(failed,)).fetchone()[0],'QUEUED')
+    def test_block_during_inference_and_stale_token(self):
+        self.discover(); j=research.claim_research(self.db,'demo','DEMO',3)
+        r=research.analyse(j,'demo')
+        new=research.claim_research(self.db,'demo','DEMO',303)
+        self.assertEqual(j['lead'],new['lead'])
+        self.assertFalse(research.finish_research(self.db,j,r,304))
+        with self.db: self.db.execute("UPDATE lead SET permission='BLOCKED' WHERE id=?",(j['lead'],))
+        self.assertTrue(research.finish_research(self.db,new,r,304))
+        saved=json.loads(self.db.execute('SELECT result FROM job WHERE lead=?',(j['lead'],)).fetchone()[0])
+        self.assertEqual(saved['status'],'BLOCKED')
+    def test_reports_scoped(self):
+        self.discover()
+        self.assertEqual(research.reports(self.db,self.hr,[]),{})
+        self.assertEqual(list(research.reports(self.db,self.manager,[{'id':'demo:clinic-a'}])),['demo:clinic-a'])
+        self.assertEqual(research.reports(self.db,{'workspace':'other'},[{'id':'demo:clinic-a'}]),{})
+    def test_wikidata_parser_and_query(self):
+        rows=[{'org':{'value':'http://www.wikidata.org/entity/Q123'},'orgLabel':{'value':'Example Hospital'}},
+              {'org':{'value':'https://evil.invalid/entity/Q99'},'orgLabel':{'value':'Fake'}},
+              {'org':{'value':'http://www.wikidata.org/entity/Q123'},'orgLabel':{'value':'Example Hospital'}}]
+        result=research.parse_discovery({'results':{'bindings':rows}},'HEALTHCARE',10)
+        self.assertEqual(len(result),1); self.assertEqual(result[0]['url'],'https://www.wikidata.org/wiki/Q123')
+        self.assertIn('wd:Q16917',research.make_query('HEALTHCARE',20))
+        with self.assertRaises(ValueError): research.make_query('HEALTHCARE',21)
+        with self.assertRaises(ValueError): research.request_json('https://evil.invalid/')
+    def test_office_hours(self):
+        # 03:30 UTC = 09:00 IST; 11:30 UTC = 17:00 IST.
+        self.assertFalse(worker.office_open(datetime(2026,12,20,3,29,tzinfo=timezone.utc)))
+        self.assertTrue(worker.office_open(datetime(2026,12,20,3,30,tzinfo=timezone.utc)))
+        self.assertFalse(worker.office_open(datetime(2026,12,20,11,30,tzinfo=timezone.utc)))
+    def test_interruption_retry_limit(self):
+        self.campaign()
+        for now in (1,301,601): self.assertIsNotNone(research.claim_campaign(self.db,'demo','DEMO',now))
+        self.assertIsNone(research.claim_campaign(self.db,'demo','DEMO',901))
+        self.assertEqual(self.db.execute('SELECT state FROM campaign').fetchone()[0],'ERROR')
+        self.discover(902)
+        for now in (905,1205,1505): self.assertIsNotNone(research.claim_research(self.db,'demo','DEMO',now))
+        # First job exhausted; the second can run.
+        research.claim_research(self.db,'demo','DEMO',1805)
+        self.assertEqual(self.db.execute("SELECT state FROM job WHERE lead='demo:clinic-a'").fetchone()[0],'DONE')

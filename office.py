@@ -2,6 +2,7 @@
 import json, sqlite3, time, uuid, getpass, hmac
 from http.cookies import SimpleCookie
 import identity
+import research
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -11,6 +12,7 @@ def connect(path):
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
+    db.execute("PRAGMA busy_timeout=5000")
     db.executescript((ROOT / "schema.sql").read_text())
     return db
 
@@ -70,7 +72,7 @@ class Handler(BaseHTTPRequestHandler):
         ids={r['id'] for r in leads}
         activity=[] if user['role']=='HR' else [dict(r) for r in db.execute('''SELECT a.lead_id,a.event,a.detail,a.created,m.name actor FROM activity a
            JOIN member m ON m.workspace=a.workspace AND m.id=a.actor WHERE a.workspace=? ORDER BY a.id DESC LIMIT 100''',(user['workspace'],)) if r['lead_id'] in ids or (r['lead_id'] is None and user['role']=='CEO')]
-        return self.respond(200,{'user':dict(user),'leads':leads,'team':identity.team(db,user),'activity':activity})
+        return self.respond(200,{'user':dict(user),'leads':leads,'team':identity.team(db,user),'activity':activity,'research':research.campaign_view(db,user),'reports':research.reports(db,user,leads)})
 
     def do_POST(self):
         if not self.guard(True): return self.respond(403,{'error':'Forbidden'})
@@ -102,6 +104,13 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/api/member-active':
                 if type(data.get('active')) is not bool: raise ValueError('Invalid activity state.')
                 identity.set_active(db,user,data['member'],data['active'])
+            elif self.path=='/api/profile':
+                research.save_profile(db,user,data['company'],data['services'],data['ideal_client'])
+            elif self.path=='/api/campaign':
+                if data.get('source')=='WIKIDATA' and data.get('approve_public_source') is not True: raise PermissionError()
+                research.create_campaign(db,user,data['title'],data['sector'],data['source'],data['limit_count'])
+            elif self.path=='/api/research-retry':
+                research.retry_research(db,user,data['lead'])
             elif self.path=='/api/assign':
                 identity.assign(db,user,data['lead'],data['member'],data['due'],data['reason'])
             elif self.path=='/api/review':
@@ -116,6 +125,7 @@ if __name__ == '__main__':
     (ROOT/'.data').mkdir(exist_ok=True)
     db=connect(ROOT/'.data'/'demo.sqlite')
     seed(db)
+    research.ensure_profile(db,'demo')
     if not db.execute("SELECT 1 FROM member WHERE workspace='demo' AND role='CEO'").fetchone():
         print('Create the local sandbox CEO account. Username: ceo')
         while True:
