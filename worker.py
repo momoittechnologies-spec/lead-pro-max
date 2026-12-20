@@ -19,7 +19,7 @@ def office_open(now=None):
     return 9<=local.hour<17
 
 def error_code(exc):
-    if isinstance(exc, HTTPError): return 'HTTP_ERROR'
+    if isinstance(exc, HTTPError): return 'RATE_LIMITED' if exc.code==429 else 'HTTP_ERROR'
     if isinstance(exc, TimeoutError): return 'TIMEOUT'
     if isinstance(exc, URLError): return 'UNAVAILABLE'
     msg=str(exc)
@@ -30,7 +30,9 @@ def error_code(exc):
 
 def error_message(exc):
     # Do not save raw web responses, prompts or credentials.
-    if isinstance(exc, HTTPError): return f'Endpoint returned HTTP {exc.code}. Review before retrying.'
+    if isinstance(exc, HTTPError):
+        if exc.code==429: return 'Endpoint rate-limited (HTTP 429). Wait and retry later.'
+        return f'Endpoint returned HTTP {exc.code}. Review before retrying.'
     if isinstance(exc, (URLError,TimeoutError)): return 'Endpoint unavailable or timed out. Review before retrying.'
     if 'THINK_LEAK' in str(exc): return 'Model leaked thinking tags (THINK_LEAK). Check Ollama version.'
     return 'Response failed validation or processing. Review before retrying.'
@@ -81,8 +83,11 @@ def diagnose(check_live=False):
             q=research.make_query('HEALTHCARE',1)
             from urllib.parse import urlencode
             research.request_json(research.WDQS+'?'+urlencode({'query':q,'format':'json'}),
-                headers={'User-Agent':'LeadProMax/1.0','Accept':'application/sparql-results+json'},timeout=15)
+                headers={'User-Agent':research.USER_AGENT,'Accept':'application/sparql-results+json'},timeout=15)
             checks.append(('wikidata_live', True, 'reachable'))
+        except HTTPError as exc:
+            detail=f'HTTP {exc.code} (rate-limited; retry later)' if exc.code==429 else f'HTTP {exc.code}'
+            checks.append(('wikidata_live', False, detail))
         except Exception as exc:
             checks.append(('wikidata_live', False, type(exc).__name__))
     ok=True

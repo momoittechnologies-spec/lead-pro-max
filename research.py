@@ -24,6 +24,7 @@ LEASE=300
 MAX_ATTEMPTS=3
 DEFAULT_SERVICES=['Custom software', 'ERP and CRM', 'Mobile applications', 'AI and workflow automation', 'SaaS engineering']
 WDQS='https://query.wikidata.org/sparql'
+USER_AGENT='LeadProMax/1.0 (https://www.momoittechnologies.com; info@momoittechnologies.com)'
 OLLAMA='http://127.0.0.1:11434/api/generate'
 OLLAMA_BASE='http://127.0.0.1:11434'
 MODEL='qwen3:4b'
@@ -220,7 +221,7 @@ def discover(campaign):
     include_sub=bool(campaign['include_subclasses']) if 'include_subclasses' in keys else False
     query=make_query(campaign['sector'],campaign['limit_count'],region=region,offset=offset,include_subclasses=include_sub)
     payload=request_json(WDQS+'?'+urlencode({'query':query,'format':'json'}),
-      headers={'User-Agent':'LeadProMax/1.0 (https://www.momoittechnologies.com; info@momoittechnologies.com)',
+      headers={'User-Agent':USER_AGENT,
                'Accept':'application/sparql-results+json'},timeout=45)
     return parse_discovery(payload,campaign['sector'],campaign['limit_count'],region=region)
 
