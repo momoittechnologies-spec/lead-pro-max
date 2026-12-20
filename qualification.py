@@ -188,21 +188,40 @@ def resolve_handover(db,user,lead,action,note):
 def view(db,user,leads):
     if user['role']=='HR': return {'items':{},'policy':None,'criteria':CRITERIA,'signals':SIGNALS}
     ws=user['workspace']; p=policy(db,ws); items={}
+    if not leads:
+        return {'items':{},'policy':p,'criteria':CRITERIA,'signals':SIGNALS}
+    lead_ids={l['id'] for l in leads}
+    # Batch queries avoid N+1 SQL round-trips across large workspaces.
+    latest_by_lead={}
+    for r in db.execute('SELECT * FROM qualification_review WHERE workspace=? ORDER BY rowid',(ws,)):
+        if r['lead_id'] in lead_ids:
+            latest_by_lead[r['lead_id']]=r
+    handover_by_lead={}
+    for h in db.execute("""SELECT h.*,m.name sales_name FROM sales_handover h
+        JOIN member m ON m.workspace=h.workspace AND m.id=h.sales_id
+        WHERE h.workspace=? AND h.status IN ('PENDING','ACCEPTED')""",(ws,)):
+        if h['lead_id'] in lead_ids:
+            handover_by_lead[h['lead_id']]=h
+    evidence_by_lead={}
+    for e in db.execute("""SELECT e.id,e.lead_id,e.signal,e.origin,e.source_ref,e.excerpt,e.created,m.name actor
+        FROM lead_evidence e JOIN member m ON m.workspace=e.workspace AND m.id=e.actor
+        WHERE e.workspace=? ORDER BY e.rowid DESC""",(ws,)):
+        if e['lead_id'] in lead_ids:
+            item=dict(e); lid=item.pop('lead_id')
+            evidence_by_lead.setdefault(lid,[]).append(item)
+    blocked_names={identity.normalize_org_name(r['name']) for r in db.execute("SELECT name FROM lead WHERE workspace=? AND permission='BLOCKED'",(ws,)) if len(identity.normalize_org_name(r['name']))>=4}
     for lead in leads:
-        ident=lead['id']; r=latest_review(db,ws,ident)
-        h=active_handover(db,ws,ident)
-        evidence=[dict(e) for e in db.execute("""SELECT e.id,e.signal,e.origin,e.source_ref,e.excerpt,e.created,m.name actor
-          FROM lead_evidence e JOIN member m ON m.workspace=e.workspace AND m.id=e.actor
-          WHERE e.workspace=? AND e.lead_id=? ORDER BY e.rowid DESC""",(ws,ident))]
+        ident=lead['id']; r=latest_by_lead.get(ident); h=handover_by_lead.get(ident)
         handover_data=None
         if h:
-            closer=db.execute('SELECT name FROM member WHERE workspace=? AND id=?',(ws,h['sales_id'])).fetchone()
-            handover_data={'id':h['id'],'status':h['status'],'sales_id':h['sales_id'],'sales_name':closer['name'],
+            handover_data={'id':h['id'],'status':h['status'],'sales_id':h['sales_id'],'sales_name':h['sales_name'],
                  'note':h['note'],'approved_at':h['approved_at'],'resolution':h['resolution']}
         status=effective(lead,r,p,h)
         refs=json.loads(r['references_json']) if r else {}
-        items[ident]={'status':status,'review':review_data(r),'evidence':evidence,'handover':handover_data,
-                      'synthetic':is_synthetic(lead),'gates':{'fit':'FIT' in refs,'need':'NEED' in refs,'engagement':'ENGAGEMENT' in refs,
+        dnc_warn=(lead['permission']!='BLOCKED' and identity.normalize_org_name(lead['name']) in blocked_names)
+        items[ident]={'status':status,'review':review_data(r),'evidence':evidence_by_lead.get(ident,[]),'handover':handover_data,
+                      'synthetic':is_synthetic(lead),'dnc_name_match':dnc_warn,
+                      'gates':{'fit':'FIT' in refs,'need':'NEED' in refs,'engagement':'ENGAGEMENT' in refs,
                          'permission':lead['permission']=='APPROVED' and 'PERMISSION' in refs,
                          'score':bool(r and r['score']>=p['threshold'] and r['policy_version']==p['version'])}}
     return {'items':items,'policy':p,'criteria':CRITERIA,'signals':SIGNALS}

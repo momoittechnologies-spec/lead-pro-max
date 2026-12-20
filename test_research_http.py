@@ -247,4 +247,15 @@ class ResearchHTTP(unittest.TestCase):
         db=connect(self.path)
         try:
             self.assertEqual(db.execute('PRAGMA journal_mode').fetchone()[0].lower(),'wal')
+            idxs={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+            for name in ('activity_by_ws_id','campaign_queue_idx','handover_by_sales','email_event_by_draft'):
+                self.assertIn(name,idxs)
         finally: db.close()
+        # Modular section API supports bounded pagination and search.
+        status,_,raw=self.req('/api/section/leads?limit=2&offset=0&q=lake',cookie=c)
+        self.assertEqual(status,200)
+        parsed=json.loads(raw)
+        self.assertEqual(parsed['total'],1)
+        self.assertEqual(len(parsed['leads']),1)
+        self.assertEqual(self.req('/api/section/activity?limit=5&offset=0',cookie=c)[0],200)
+        self.assertEqual(self.req('/api/section/leads?unknown=1',cookie=c)[0],400)

@@ -225,24 +225,51 @@ def view(db,user,now=None):
     incoming=[dict(r) for r in db.execute("""SELECT h.id,h.lead_id,h.note,h.approved_at,l.name lead_name,l.source,m.name sales_name
         FROM sales_handover h JOIN lead l ON l.workspace=h.workspace AND l.id=h.lead_id JOIN member m ON m.workspace=h.workspace AND m.id=h.sales_id
         WHERE h.workspace=? AND h.status='PENDING' AND l.permission='APPROVED' AND l.stage='HANDOVER' AND m.active=1"""+pending_scope+' ORDER BY h.approved_at DESC',args)]
+    deal_ids={d['id'] for d in deals}
+    reqs={}; meets={}; props={}; closes={}; evs={}
+    if deal_ids:
+        for r in db.execute("""SELECT r.deal_id,r.id,r.kind,r.detail,r.source_ref,r.created,r.active,m.name actor_name
+            FROM sales_requirement r JOIN member m ON m.workspace=r.workspace AND m.id=r.actor
+            WHERE r.workspace=? ORDER BY r.created DESC,r.id""",(ws,)):
+            if r['deal_id'] in deal_ids:
+                item=dict(r); did=item.pop('deal_id'); reqs.setdefault(did,[]).append(item)
+        for m in db.execute("""SELECT deal_id,id,kind,due_at,duration,agenda,state,resolution
+            FROM sales_meeting WHERE workspace=? ORDER BY due_at,id""",(ws,)):
+            if m['deal_id'] in deal_ids:
+                item=dict(m); did=item.pop('deal_id')
+                item['due_local']=w.local_stamp(item['due_at'])
+                item['overdue']=item['state']=='PLANNED' and item['due_at']<now
+                meets.setdefault(did,[]).append(item)
+        for p in db.execute("""SELECT p.deal_id,p.id,p.version,p.amount_minor,p.valid_until,p.title,p.scope,p.terms,p.state,p.review_note,p.created,m.name actor_name
+            FROM sales_proposal p JOIN member m ON m.workspace=p.workspace AND m.id=p.actor
+            WHERE p.workspace=? ORDER BY p.version DESC""",(ws,)):
+            if p['deal_id'] in deal_ids:
+                item=dict(p); did=item.pop('deal_id'); props.setdefault(did,[]).append(item)
+        for r in db.execute("""SELECT r.deal_id,r.id,r.outcome,r.proposal_id,r.amount_minor,r.reason,r.source_ref,r.note,r.state,r.created,r.review_note,m.name actor_name,COALESCE(v.name,'') reviewer_name
+            FROM sales_close_request r JOIN member m ON m.workspace=r.workspace AND m.id=r.actor
+            LEFT JOIN member v ON v.workspace=r.workspace AND v.id=r.reviewed_by
+            WHERE r.workspace=? ORDER BY r.created DESC,r.id""",(ws,)):
+            if r['deal_id'] in deal_ids:
+                item=dict(r); did=item.pop('deal_id'); closes.setdefault(did,[]).append(item)
+        for e in db.execute("""SELECT e.deal_id,e.event,e.note,e.source_ref,e.created,COALESCE(m.name,'System') actor_name
+            FROM deal_event e LEFT JOIN member m ON m.workspace=e.workspace AND m.id=e.actor
+            WHERE e.workspace=? ORDER BY e.id DESC""",(ws,)):
+            if e['deal_id'] in deal_ids:
+                item=dict(e); did=item.pop('deal_id'); evs.setdefault(did,[]).append(item)
+    today_iso=w.day(now)
     for d in deals:
-        base=(ws,d['id'])
+        did=d['id']
         d['actionable']=d['stage'] in OPEN and d['handover_status']=='ACCEPTED' and d['permission']=='APPROVED' and bool(d['sales_active'])
-        d['requirements']=[dict(r) for r in db.execute("""SELECT r.id,r.kind,r.detail,r.source_ref,r.created,r.active,m.name actor_name
-          FROM sales_requirement r JOIN member m ON m.workspace=r.workspace AND m.id=r.actor WHERE r.workspace=? AND r.deal_id=? ORDER BY r.created DESC,r.id""",base)]
-        d['meetings']=[dict(r)|{'due_local':w.local_stamp(r['due_at']),'overdue':r['state']=='PLANNED' and r['due_at']<now} for r in db.execute("""SELECT id,kind,due_at,duration,agenda,state,resolution FROM sales_meeting WHERE workspace=? AND deal_id=? ORDER BY due_at,id""",base)]
-        d['proposals']=[dict(r) for r in db.execute("""SELECT p.id,p.version,p.amount_minor,p.valid_until,p.title,p.scope,p.terms,p.state,p.review_note,p.created,m.name actor_name
-          FROM sales_proposal p JOIN member m ON m.workspace=p.workspace AND m.id=p.actor WHERE p.workspace=? AND p.deal_id=? ORDER BY p.version DESC""",base)]
+        d['requirements']=reqs.get(did,[])
+        d['meetings']=meets.get(did,[])
+        d['proposals']=props.get(did,[])
         d['current_proposal']=next((p for p in d['proposals'] if p['state'] in {'DRAFT','SUBMITTED','APPROVED','RETURNED','ACCEPTED'}),None)
         p=d['current_proposal']
-        d['forecast_minor']=p['amount_minor'] if d['actionable'] and p and p['state']=='APPROVED' and p['valid_until']>=w.day(now) else 0
-        d['close_requests']=[dict(r) for r in db.execute("""SELECT r.id,r.outcome,r.proposal_id,r.amount_minor,r.reason,r.source_ref,r.note,r.state,r.created,r.review_note,m.name actor_name,COALESCE(v.name,'') reviewer_name
-          FROM sales_close_request r JOIN member m ON m.workspace=r.workspace AND m.id=r.actor LEFT JOIN member v ON v.workspace=r.workspace AND v.id=r.reviewed_by
-          WHERE r.workspace=? AND r.deal_id=? ORDER BY r.created DESC,r.id""",base)]
+        d['forecast_minor']=p['amount_minor'] if d['actionable'] and p and p['state']=='APPROVED' and p['valid_until']>=today_iso else 0
+        d['close_requests']=closes.get(did,[])
         d['pending_close']=next((r for r in d['close_requests'] if r['state']=='PENDING'),None)
         if d['pending_close'] and d['pending_close']['outcome']=='LOST': d['forecast_minor']=0
-        d['events']=[dict(r) for r in db.execute("""SELECT e.event,e.note,e.source_ref,e.created,COALESCE(m.name,'System') actor_name
-          FROM deal_event e LEFT JOIN member m ON m.workspace=e.workspace AND m.id=e.actor WHERE e.workspace=? AND e.deal_id=? ORDER BY e.id DESC""",base)]
+        d['events']=evs.get(did,[])
     def summary(ds):
         won=sum(d['stage']=='WON' for d in ds);lost=sum(d['stage']=='LOST' for d in ds)
         reasons={k:0 for k in LOSS}

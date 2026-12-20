@@ -24,20 +24,25 @@ def error_message(exc):
     if isinstance(exc, (URLError,TimeoutError)): return 'Endpoint unavailable or timed out. Review before retrying.'
     return 'Response failed validation or processing. Review before retrying.'
 
-def step(db,workspace,mode,now=None):
+_QUEUE_ORDER = ('email', 'research', 'campaign')
+_last_kind = {}
+
+def step(db,workspace,mode,now=None,fair=True):
     source='WIKIDATA' if mode=='live' else 'DEMO'
     clock=now or (lambda:int(time.time()))
     research.heartbeat(db,workspace,mode,'CHECKING',clock())
-    draft=emaildesk.claim(db,workspace,mode,clock())
-    if draft:
+    def run_email():
+        draft=emaildesk.claim(db,workspace,mode,clock())
+        if not draft: return None
         research.heartbeat(db,workspace,mode,'EMAIL_DRAFTING',clock())
         try: candidate=emaildesk.generate(draft);error=None
         except Exception as exc: candidate=None;error=error_message(exc)
         done=emaildesk.finish(db,draft,clock(),candidate,error)
         research.heartbeat(db,workspace,mode,'IDLE',clock())
         return ('email draft: '+(error or 'Human review required')) if done else 'email draft lease expired or cancelled'
-    job=research.claim_research(db,workspace,source,clock())
-    if job:
+    def run_research():
+        job=research.claim_research(db,workspace,source,clock())
+        if not job: return None
         research.heartbeat(db,workspace,mode,'ANALYSING',clock())
         try: result=research.analyse(job,mode)
         except Exception as exc:
@@ -45,14 +50,26 @@ def step(db,workspace,mode,now=None):
         done=research.finish_research(db,job,result,clock())
         research.heartbeat(db,workspace,mode,'IDLE',clock())
         return ('research: '+result['status']) if done else 'research lease expired'
-    campaign=research.claim_campaign(db,workspace,source,clock())
-    if campaign:
+    def run_campaign():
+        campaign=research.claim_campaign(db,workspace,source,clock())
+        if not campaign: return None
         research.heartbeat(db,workspace,mode,'DISCOVERING',clock())
         try: records=research.discover(campaign);error=None
         except Exception as exc: records=[];error=error_message(exc)
         done=research.finish_campaign(db,workspace,campaign['token'],records,clock(),error)
         research.heartbeat(db,workspace,mode,'IDLE',clock())
         return ('discovery: '+(error or f'{len(records)} matches')) if done else 'campaign lease expired'
+    handlers={'email':run_email,'research':run_research,'campaign':run_campaign}
+    if fair and (workspace,mode) in _last_kind:
+        prev=_QUEUE_ORDER.index(_last_kind[(workspace,mode)])
+        order=_QUEUE_ORDER[prev+1:]+_QUEUE_ORDER[:prev+1]
+    else:
+        order=_QUEUE_ORDER
+    for kind in order:
+        outcome=handlers[kind]()
+        if outcome is not None:
+            _last_kind[(workspace,mode)]=kind
+            return outcome
     research.heartbeat(db,workspace,mode,'IDLE',clock())
     return 'idle'
 
@@ -72,13 +89,16 @@ def main():
         print(f'LEAD PRO MAX worker | {args.mode} | Office hours 09:00–17:00 IST',flush=True)
         try:
             while True:
+                did_work=False
                 if office_open() or args.after_hours_demo:
-                    print(step(db,'demo',args.mode),flush=True)
+                    outcome=step(db,'demo',args.mode)
+                    did_work=(outcome!='idle')
+                    print(outcome,flush=True)
                 else:
                     research.heartbeat(db,'demo',args.mode,'PAUSED_OUTSIDE_HOURS',int(time.time()))
                     print('Paused until office hours',flush=True)
                 if args.once: break
-                time.sleep(15)
+                time.sleep(1 if did_work else 15)
         except KeyboardInterrupt:
             print('Worker stopped; unfinished leases recover after expiry.',flush=True)
         finally:

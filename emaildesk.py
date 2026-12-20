@@ -224,12 +224,15 @@ def view(db,user):
       JOIN email_campaign c ON c.workspace=d.workspace AND c.id=d.campaign_id LEFT JOIN work_task t ON t.workspace=d.workspace AND t.id=d.followup_task
       WHERE d.workspace=?"""+scope+' ORDER BY d.created DESC,d.id',args)]
     by_id={d['id']:d for d in drafts}
+    pol_ver=qualification.policy(db,ws)['version']
+    latest_reviews={}
+    if drafts:
+        for r in db.execute('SELECT lead_id,policy_version,references_json FROM qualification_review WHERE workspace=? ORDER BY rowid',(ws,)):
+            latest_reviews[r['lead_id']]=r
     for d in drafts:
         d['history']=[];d['replies']=[]
-        d['permission_current']=False
-        if d['permission']=='APPROVED':
-            try: check_review(db,user,{'id':d['lead_id'],'permission':'APPROVED'});d['permission_current']=True
-            except PermissionError: pass
+        lr=latest_reviews.get(d['lead_id'])
+        d['permission_current']=bool(d['permission']=='APPROVED' and lr and lr['policy_version']==pol_ver and 'PERMISSION' in json.loads(lr['references_json']))
     for e in db.execute("""SELECT e.*,COALESCE(m.name,'System') actor_name FROM email_event e JOIN email_draft d ON d.workspace=e.workspace AND d.id=e.draft_id
        LEFT JOIN member m ON m.workspace=e.workspace AND m.id=e.actor WHERE d.workspace=?"""+scope+' ORDER BY e.id DESC',args):
         by_id[e['draft_id']]['history'].append({k:e[k] for k in ('event','actor_name','note','revision','subject','body','created')})

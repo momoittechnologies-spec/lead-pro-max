@@ -128,3 +128,21 @@ class Research(unittest.TestCase):
         # First job exhausted; the second can run.
         research.claim_research(self.db,'demo','DEMO',1805)
         self.assertEqual(self.db.execute("SELECT state FROM job WHERE lead='demo:clinic-a'").fetchone()[0],'DONE')
+
+    def test_fair_scheduler_prevents_starvation(self):
+        import emaildesk
+        with self.db:
+            self.db.execute("INSERT INTO member(workspace,id,username,name,role,salt,password_hash) VALUES('demo','ex1','ex1','Exec','EXECUTIVE','unused','unused')")
+            self.db.execute("INSERT INTO assignment VALUES('demo','0','ex1','2099-01-01','test')")
+        ec=emaildesk.campaign_create(self.db,self.manager,'Fair','ERP and CRM','INTRO')
+        for lid in ('0',):
+            emaildesk.create_draft(self.db,self.manager,ec,lid,'QWEN',1)
+        self.discover(2)
+        seen=[]
+        with patch('emaildesk.generate',return_value=('Subject','Hello Lakeview Clinic. We are MOMO IT TECHNOLOGIES. ERP and CRM.')), \
+             patch('research.analyse',return_value={'status':'HUMAN_REVIEW_REQUIRED','mode':'local-ai','model':research.MODEL,'evidence_quote':'x','service_hypothesis':'NONE','research_question':'q','requirement_evidence':'NO_CONFIRMED_REQUIREMENT','sales_readiness':'UNKNOWN'}):
+            worker._last_kind.clear()
+            seen.append(worker.step(self.db,'demo','local-ai',now=lambda:5,fair=True))
+            seen.append(worker.step(self.db,'demo','local-ai',now=lambda:6,fair=True))
+        self.assertTrue(any(x.startswith('email draft:') for x in seen))
+        self.assertTrue(any(x.startswith('research:') for x in seen))

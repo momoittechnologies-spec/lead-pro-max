@@ -217,7 +217,9 @@ def run(cfg,once=False):
                 tick=time.monotonic()
                 opened=worker.office_open()
                 if opened and tick>=next_backup:
+                    research.heartbeat(db,'demo',cfg['mode'],'CHECKING',int(time.time()))
                     backup_if_due(db,'demo',DB,int(time.time()))
+                    research.heartbeat(db,'demo',cfg['mode'],'IDLE',int(time.time()))
                     next_backup=tick+BACKUP_RETRY
                 if tick>=next_sync:
                     if not opened:
@@ -233,12 +235,15 @@ def run(cfg,once=False):
                         mark(db,'demo',state='OFFLINE',error=error_category(exc))
                         print('Remote import not acknowledged; lease recovery will retry.',flush=True)
                     next_claim=tick+CLAIM_EVERY
+                did_work=False
                 if worker.office_open():
                     # Recheck after network or backup delay. Never start local job outside hours.
-                    print(worker.step(db,'demo',cfg['mode']),flush=True)
+                    outcome=worker.step(db,'demo',cfg['mode'])
+                    did_work=(outcome!='idle')
+                    print(outcome,flush=True)
                 if once:
                     break
-                time.sleep(15 if worker.office_open() else 60)
+                time.sleep((1 if did_work else 15) if worker.office_open() else 60)
         except KeyboardInterrupt:
             print('Office bridge stopping.',flush=True)
         finally:

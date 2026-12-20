@@ -120,7 +120,8 @@ class Handler(BaseHTTPRequestHandler):
             name,mime=files[self.path]; return self.respond(200,(ROOT/name).read_bytes(),mime)
         try: path=urlsplit(self.path)
         except ValueError: return self.respond(400,{'error':'Invalid request path'})
-        if self.path!='/api/office' and path.path!='/api/command-centre': return self.respond(404,{'error':'Not found'})
+        valid_sections={'/api/section/'+s for s in ('bootstrap','leads','research','qualification','workstation','email','sales','activity','team')}
+        if self.path!='/api/office' and path.path!='/api/command-centre' and path.path not in valid_sections: return self.respond(404,{'error':'Not found'})
         with self.open_db() as db:
             user=identity.authenticate(db,self.token())
             if not user: return self.respond(401,{'error':'Sign in required'})
@@ -136,8 +137,59 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     return self.respond(400,{'error':'Invalid reporting filters'})
                 return self.respond(200,report)
-            leads=identity.board(db,user)
             now_ts=int(time.time())
+            if path.path.startswith('/api/section/'):
+                sec=path.path.rsplit('/',1)[-1]
+                try:
+                    params=parse_qs(path.query,keep_blank_values=True,strict_parsing=True,max_num_fields=3)
+                    if set(params)-{'limit','offset','q'} or any(len(v)!=1 for v in params.values()):
+                        raise ValueError()
+                    limit=min(200,max(1,int(params.get('limit',['50'])[0])))
+                    offset=max(0,int(params.get('offset',['0'])[0]))
+                    qtext=params.get('q',[''])[0].strip().casefold()[:80]
+                except ValueError:
+                    return self.respond(400,{'error':'Invalid pagination filters'})
+                leads=identity.board(db,user)
+                if qtext:
+                    leads=[l for l in leads if qtext in l['name'].casefold() or qtext in l['source'].casefold()]
+                wp=identity.workspace_policy(db,user['workspace']) if user['role'] in {'CEO','HEAD'} else None
+                if sec=='bootstrap':
+                    return self.respond(200,{'as_of':now_ts,'user':dict(user),'workspace_policy':wp,'lead_count':len(leads)})
+                if sec=='leads':
+                    page=leads[offset:offset+limit]
+                    return self.respond(200,{'as_of':now_ts,'total':len(leads),'offset':offset,'limit':limit,'leads':page,'reports':research.reports(db,user,page)})
+                if sec=='research':
+                    return self.respond(200,{'as_of':now_ts,'research':research.campaign_view(db,user)})
+                if sec=='qualification':
+                    page=leads[offset:offset+limit]
+                    return self.respond(200,{'as_of':now_ts,'total':len(leads),'offset':offset,'limit':limit,'qualification':qualification.view(db,user,page)})
+                if sec=='workstation':
+                    return self.respond(200,{'as_of':now_ts,'workstation':workstation.view(db,user)})
+                if sec=='email':
+                    return self.respond(200,{'as_of':now_ts,'email':emaildesk.view(db,user)})
+                if sec=='sales':
+                    return self.respond(200,{'as_of':now_ts,'sales':salesdesk.view(db,user)})
+                if sec=='team':
+                    return self.respond(200,{'as_of':now_ts,'team':identity.team(db,user),'workspace_policy':wp})
+                # activity
+                if user['role']=='HR':
+                    acts=[]; total=0
+                elif user['role']=='CEO':
+                    total=db.execute('SELECT count(*) FROM activity WHERE workspace=?',(user['workspace'],)).fetchone()[0]
+                    acts=[dict(r) for r in db.execute('''SELECT a.lead_id,a.event,a.detail,a.created,m.name actor FROM activity a
+                        JOIN member m ON m.workspace=a.workspace AND m.id=a.actor WHERE a.workspace=? ORDER BY a.id DESC LIMIT ? OFFSET ?''',(user['workspace'],limit,offset))]
+                else:
+                    ids=sorted(r['id'] for r in leads)
+                    if not ids: acts=[]; total=0
+                    else:
+                        placeholders=','.join('?'*len(ids))
+                        sf='' if user['role'] in identity.MANAGERS else " AND a.event NOT LIKE 'SALES_%'"
+                        total=db.execute(f'SELECT count(*) FROM activity a WHERE a.workspace=? AND a.lead_id IN ({placeholders}){sf}',[user['workspace'],*ids]).fetchone()[0]
+                        acts=[dict(r) for r in db.execute(f'''SELECT a.lead_id,a.event,a.detail,a.created,m.name actor FROM activity a
+                            JOIN member m ON m.workspace=a.workspace AND m.id=a.actor WHERE a.workspace=? AND a.lead_id IN ({placeholders}){sf}
+                            ORDER BY a.id DESC LIMIT ? OFFSET ?''',[user['workspace'],*ids,limit,offset])]
+                return self.respond(200,{'as_of':now_ts,'total':total,'offset':offset,'limit':limit,'activity':acts})
+            leads=identity.board(db,user)
             if user['role']=='HR':
                 activity=[]
             elif user['role']=='CEO':

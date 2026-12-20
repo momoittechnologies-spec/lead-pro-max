@@ -436,3 +436,13 @@ CREATE TRIGGER IF NOT EXISTS deal_event_immutable_u BEFORE UPDATE ON deal_event
 BEGIN SELECT RAISE(ABORT,'Immutable deal event ledger'); END;
 CREATE TRIGGER IF NOT EXISTS deal_event_immutable_d BEFORE DELETE ON deal_event
 BEGIN SELECT RAISE(ABORT,'Immutable deal event ledger'); END;
+
+-- Phase 10C: performance indexes for joins, scoping and queue polling.
+CREATE INDEX IF NOT EXISTS activity_by_ws_id ON activity(workspace,id DESC);
+CREATE INDEX IF NOT EXISTS activity_by_lead ON activity(workspace,lead_id,id DESC);
+CREATE INDEX IF NOT EXISTS campaign_queue_idx ON campaign(workspace,source,state);
+CREATE INDEX IF NOT EXISTS handover_by_sales ON sales_handover(workspace,sales_id,status);
+CREATE INDEX IF NOT EXISTS task_by_lead ON work_task(workspace,lead_id,state);
+CREATE INDEX IF NOT EXISTS email_event_by_draft ON email_event(workspace,draft_id,id DESC);
+CREATE INDEX IF NOT EXISTS review_by_lead_created ON qualification_review(workspace,lead_id,created);
+CREATE INDEX IF NOT EXISTS job_by_ws_kind_state ON job(workspace,kind,state);
