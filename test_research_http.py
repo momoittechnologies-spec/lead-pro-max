@@ -215,3 +215,36 @@ class ResearchHTTP(unittest.TestCase):
         status,_,raw=self.req('/api/qualification-policy',{'weights':{'FIT':50,'NEED':0,'ENGAGEMENT':0,'AUTHORITY':0,'BUDGET':0,'TIMELINE':0},'threshold':75},c,csrf)
         self.assertEqual(status,400)
         self.assertIn('100',json.loads(raw)['error'])
+
+    def test_security_headers_strict_json_and_sod(self):
+        c,csrf,office=self.login('ceo')
+        status,headers,_=self.req('/api/office',cookie=c)
+        self.assertEqual(status,200)
+        self.assertEqual(headers['Referrer-Policy'],'no-referrer')
+        self.assertIn('camera=()',headers['Permissions-Policy'])
+        # Strict JSON rejects NaN.
+        r=Request('http://127.0.0.1:'+str(self.server.server_port)+'/api/workspace-policy',
+                  data=b'{"require_two_person":true,"idle_timeout":NaN}',
+                  headers={'Host':'127.0.0.1:8765','Cookie':c,'X-CSRF':csrf,'Origin':'http://127.0.0.1:8765','Content-Type':'application/json'})
+        try:
+            with urlopen(r,timeout=5) as x: bad_status=x.status
+        except HTTPError as x: bad_status=x.code
+        self.assertEqual(bad_status,400)
+        # Enable two-person SoD and verify self-approval is blocked on ORG handover.
+        self.assertEqual(self.req('/api/workspace-policy',{'require_two_person':True,'idle_timeout':7200},c,csrf)[0],200)
+        sales_id=next(m['id'] for m in office['team'] if m['username']=='sales1')
+        db=connect(self.path)
+        try:
+            with db: db.execute("INSERT INTO lead(workspace,id,name,source) VALUES('demo','org1','Example Org','Wikidata')")
+        finally: db.close()
+        for sig in ('FIT','NEED','ENGAGEMENT','PERMISSION'):
+            self.assertEqual(self.req('/api/evidence',{'lead':'org1','signal':sig,'origin':'PROSPECT_COMMUNICATION','source_ref':'Fictional call','excerpt':'Fictional '+sig,'attested':True},c,csrf)[0],200)
+        _,_,raw=self.req('/api/office',cookie=c)
+        refs={e['signal']:e['id'] for e in json.loads(raw)['qualification']['items']['org1']['evidence']}
+        self.assertEqual(self.req('/api/qualify',{'lead':'org1','references':refs,'note':'Reviewed'},c,csrf)[0],200)
+        self.assertEqual(self.req('/api/handover',{'lead':'org1','sales_id':sales_id,'note':'Self handover'},c,csrf)[0],403)
+        # Verify WAL mode is active on file-backed SQLite database.
+        db=connect(self.path)
+        try:
+            self.assertEqual(db.execute('PRAGMA journal_mode').fetchone()[0].lower(),'wal')
+        finally: db.close()

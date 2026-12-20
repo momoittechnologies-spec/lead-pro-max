@@ -98,7 +98,7 @@ class Infrastructure(unittest.TestCase):
         with worker_lock(lock):pass
     def test_verified_backup_restore_and_retention(self):
         with self.db:
-            self.db.execute("INSERT INTO session VALUES('testsession','demo','ceo','csrf',9999999999)")
+            self.db.execute("INSERT INTO session(token_hash,workspace,member_id,csrf,expires,last_seen) VALUES('testsession','demo','ceo','csrf',9999999999,0)")
         bridge.import_request(self.db,'demo',self.job,self.now)
         directory=self.root/'backups'
         first=backup.create(self.path,directory,keep=1)

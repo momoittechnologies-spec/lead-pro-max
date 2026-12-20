@@ -145,6 +145,14 @@ def handover(db,user,lead,sales_id,note):
         if db.execute("SELECT 1 FROM sales_deal d JOIN sales_handover h ON h.workspace=d.workspace AND h.id=d.id WHERE h.workspace=? AND h.lead_id=? AND d.stage IN ('WON','LOST')",(ws,lead)).fetchone(): raise ValueError('Closed opportunity cannot be reopened in this pilot')
         r=latest_review(db,ws,lead); current=policy(db,ws)
         if effective(row,r,current,active_handover(db,ws,lead))!='READY_FOR_HANDOVER': raise ValueError('Lead does not meet the current handover gates')
+        if not is_synthetic(row) and identity.workspace_policy(db,ws)['require_two_person']:
+            refs=json.loads(r['references_json'])
+            critical=[refs[k] for k in ('NEED','PERMISSION') if k in refs]
+            if critical:
+                placeholders=','.join('?'*len(critical))
+                actors={x[0] for x in db.execute(f'SELECT actor FROM lead_evidence WHERE workspace=? AND lead_id=? AND id IN ({placeholders})',[ws,lead,*critical])}
+                if actors and actors=={user['id']}:
+                    raise PermissionError('Two-person review requires independent evidence approval')
         if not db.execute("SELECT 1 FROM member WHERE workspace=? AND id=? AND active=1 AND role='SALES'",(ws,sales_id)).fetchone(): raise ValueError('Select an active sales closer')
         ident=uuid.uuid4().hex; now=int(time.time())
         db.execute('INSERT INTO sales_handover VALUES(?,?,?,?,?,?,?,?,?,?,?)',

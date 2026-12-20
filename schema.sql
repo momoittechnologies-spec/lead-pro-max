@@ -404,3 +404,35 @@ CREATE TABLE IF NOT EXISTS bridge_runtime (
  backup_status TEXT NOT NULL DEFAULT 'NOT_RUN' CHECK(backup_status IN ('NOT_RUN','OK','ERROR')),
  error TEXT NOT NULL DEFAULT '' CHECK(error IN ('','UNAVAILABLE','AUTH','INVALID','CONFLICT'))
 );
+
+-- Phase 10B: workspace governance policy and database-level ledger immutability.
+CREATE TABLE IF NOT EXISTS workspace_policy (
+ workspace TEXT PRIMARY KEY REFERENCES workspace(id),
+ require_two_person INTEGER NOT NULL DEFAULT 0 CHECK(require_two_person IN (0,1)),
+ idle_timeout INTEGER NOT NULL DEFAULT 7200 CHECK(idle_timeout BETWEEN 300 AND 28800),
+ updated INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS activity_immutable_u BEFORE UPDATE ON activity
+BEGIN SELECT RAISE(ABORT,'Immutable audit ledger'); END;
+CREATE TRIGGER IF NOT EXISTS activity_immutable_d BEFORE DELETE ON activity
+BEGIN SELECT RAISE(ABORT,'Immutable audit ledger'); END;
+CREATE TRIGGER IF NOT EXISTS evidence_immutable_u BEFORE UPDATE ON lead_evidence
+BEGIN SELECT RAISE(ABORT,'Immutable evidence ledger'); END;
+CREATE TRIGGER IF NOT EXISTS evidence_immutable_d BEFORE DELETE ON lead_evidence
+BEGIN SELECT RAISE(ABORT,'Immutable evidence ledger'); END;
+CREATE TRIGGER IF NOT EXISTS review_immutable_u BEFORE UPDATE ON qualification_review
+BEGIN SELECT RAISE(ABORT,'Immutable review ledger'); END;
+CREATE TRIGGER IF NOT EXISTS review_immutable_d BEFORE DELETE ON qualification_review
+BEGIN SELECT RAISE(ABORT,'Immutable review ledger'); END;
+CREATE TRIGGER IF NOT EXISTS task_event_immutable_u BEFORE UPDATE ON task_event
+BEGIN SELECT RAISE(ABORT,'Immutable task event ledger'); END;
+CREATE TRIGGER IF NOT EXISTS task_event_immutable_d BEFORE DELETE ON task_event
+BEGIN SELECT RAISE(ABORT,'Immutable task event ledger'); END;
+CREATE TRIGGER IF NOT EXISTS email_event_immutable_u BEFORE UPDATE ON email_event
+BEGIN SELECT RAISE(ABORT,'Immutable email event ledger'); END;
+CREATE TRIGGER IF NOT EXISTS email_event_immutable_d BEFORE DELETE ON email_event
+BEGIN SELECT RAISE(ABORT,'Immutable email event ledger'); END;
+CREATE TRIGGER IF NOT EXISTS deal_event_immutable_u BEFORE UPDATE ON deal_event
+BEGIN SELECT RAISE(ABORT,'Immutable deal event ledger'); END;
+CREATE TRIGGER IF NOT EXISTS deal_event_immutable_d BEFORE DELETE ON deal_event
+BEGIN SELECT RAISE(ABORT,'Immutable deal event ledger'); END;

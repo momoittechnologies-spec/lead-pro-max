@@ -108,7 +108,13 @@ def transition(db,user,ident,revision,action,note,attested=False):
         if action=='SUBMIT' and d['state'] in {'DRAFT','RETURNED'} and attested is True:
             validate_text(d['subject'],d['body']);state='SUBMITTED'
         elif action=='APPROVE' and d['state']=='SUBMITTED' and user['role'] in MANAGERS and attested is True:
-            check_review(db,user,lead);validate_text(d['subject'],d['body']);state='APPROVED'
+            check_review(db,user,lead);validate_text(d['subject'],d['body'])
+            if not qualification.is_synthetic(lead) and identity.workspace_policy(db,user['workspace'])['require_two_person']:
+                sub=db.execute("SELECT actor FROM email_event WHERE workspace=? AND draft_id=? AND event='SUBMITTED' ORDER BY id DESC LIMIT 1",(user['workspace'],ident)).fetchone()
+                preparer=sub['actor'] if sub else d['created_by']
+                if preparer==user['id']:
+                    raise PermissionError('Two-person review requires a different reviewer to approve this draft')
+            state='APPROVED'
         elif action=='RETURN' and d['state']=='SUBMITTED' and user['role'] in MANAGERS:
             state='RETURNED'
         elif action=='CANCEL' and user['role'] in MANAGERS: state='CANCELLED'

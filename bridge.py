@@ -52,9 +52,11 @@ def configure():
     share=input('Share actual organisation aggregate counts and quotation values? [type YES to enable; default NO]: ').strip()=='YES'
     key=secrets.token_hex(32);ceo=secrets.token_hex(32)
     CONFIG.parent.mkdir(exist_ok=True)
-    # Creation is exclusive, with private permissions on POSIX. Windows uses the user directory ACL.
+    # Creation is exclusive, with private permissions on POSIX and NTFS icacls on Windows.
     with os.fdopen(os.open(CONFIG,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'w',encoding='utf-8') as f:
         json.dump(dict(origin=origin,key=key,mode=mode,share_organisation=share),f,indent=2)
+    if not identity.restrict_private_path(CONFIG,is_dir=False):
+        print('Warning: restrict permissions on .data/bridge.json manually for your Windows account.',flush=True)
     print('\nKeep this CEO access key in your private password manager. It is shown only here:',ceo)
     print('\nCloudflare secret values (SHA-256 fingerprints, NOT access keys):')
     print('CEO_KEY_SHA256:',hashlib.sha256(ceo.encode()).hexdigest())
