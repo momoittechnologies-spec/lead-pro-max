@@ -117,3 +117,80 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_active_handover ON sales_handover(workspac
  WHERE status IN ('PENDING','ACCEPTED');
 CREATE INDEX IF NOT EXISTS evidence_by_lead ON lead_evidence(workspace,lead_id);
 CREATE INDEX IF NOT EXISTS review_by_lead ON qualification_review(workspace,lead_id);
+
+-- Phase 5: task calendar, supervisor review and redacted interaction ledger.
+CREATE TABLE IF NOT EXISTS work_task (
+ workspace TEXT NOT NULL, id TEXT NOT NULL, lead_id TEXT NOT NULL,
+ assignee TEXT NOT NULL, created_by TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('RESEARCH','INTERNAL_REVIEW','FOLLOW_UP')),
+ title TEXT NOT NULL, details TEXT NOT NULL,
+ due_at INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('OPEN','SUBMITTED','RETURNED','APPROVED','CANCELLED')),
+ last_actor TEXT, last_note TEXT NOT NULL,
+ PRIMARY KEY(workspace,id),
+ FOREIGN KEY(workspace,lead_id) REFERENCES lead(workspace,id),
+ FOREIGN KEY(workspace,assignee) REFERENCES member(workspace,id),
+ FOREIGN KEY(workspace,created_by) REFERENCES member(workspace,id),
+ FOREIGN KEY(workspace,last_actor) REFERENCES member(workspace,id)
+);
+CREATE TABLE IF NOT EXISTS task_event (
+ id INTEGER PRIMARY KEY, workspace TEXT NOT NULL, task_id TEXT NOT NULL,
+ event TEXT NOT NULL, actor TEXT, note TEXT NOT NULL, due_at INTEGER NOT NULL,
+ created_at INTEGER NOT NULL,
+ FOREIGN KEY(workspace,task_id) REFERENCES work_task(workspace,id),
+ FOREIGN KEY(workspace,actor) REFERENCES member(workspace,id)
+);
+CREATE TABLE IF NOT EXISTS interaction (
+ workspace TEXT NOT NULL, id TEXT NOT NULL, lead_id TEXT NOT NULL, actor TEXT NOT NULL,
+ channel TEXT NOT NULL CHECK(channel IN ('RESEARCH','PHONE','EMAIL','MEETING','OTHER')),
+ direction TEXT NOT NULL CHECK(direction IN ('INTERNAL','INBOUND','OUTBOUND')),
+ outcome TEXT NOT NULL CHECK(outcome IN ('RESEARCH_UPDATE','CONNECTED','NO_RESPONSE','NEXT_STEP_REQUESTED','NOT_INTERESTED','OPT_OUT')),
+ happened_at INTEGER NOT NULL, created_at INTEGER NOT NULL, note TEXT NOT NULL,
+ PRIMARY KEY(workspace,id),
+ FOREIGN KEY(workspace,lead_id) REFERENCES lead(workspace,id),
+ FOREIGN KEY(workspace,actor) REFERENCES member(workspace,id)
+);
+CREATE INDEX IF NOT EXISTS task_assignee_due ON work_task(workspace,assignee,state,due_at);
+CREATE INDEX IF NOT EXISTS interaction_lead ON interaction(workspace,lead_id,happened_at);
+CREATE TRIGGER IF NOT EXISTS task_created_event AFTER INSERT ON work_task
+BEGIN
+ INSERT INTO task_event(workspace,task_id,event,actor,note,due_at,created_at)
+ VALUES(NEW.workspace,NEW.id,'CREATED',NEW.last_actor,NEW.last_note,NEW.due_at,NEW.updated_at);
+END;
+CREATE TRIGGER IF NOT EXISTS task_state_event AFTER UPDATE OF state ON work_task
+WHEN NEW.state<>OLD.state
+BEGIN
+ INSERT INTO task_event(workspace,task_id,event,actor,note,due_at,created_at)
+ VALUES(NEW.workspace,NEW.id,NEW.state,NEW.last_actor,NEW.last_note,NEW.due_at,NEW.updated_at);
+END;
+CREATE TRIGGER IF NOT EXISTS task_reschedule_event AFTER UPDATE OF due_at ON work_task
+WHEN NEW.due_at<>OLD.due_at
+BEGIN
+ INSERT INTO task_event(workspace,task_id,event,actor,note,due_at,created_at)
+ VALUES(NEW.workspace,NEW.id,'RESCHEDULED',NEW.last_actor,NEW.last_note,NEW.due_at,NEW.updated_at);
+END;
+-- Central lifecycle guards apply to every existing mutation path, including Phase 4.
+CREATE TRIGGER IF NOT EXISTS task_assignment_deleted AFTER DELETE ON assignment
+BEGIN
+ UPDATE work_task SET state='CANCELLED',last_actor=NULL,last_note='Research assignment ended',updated_at=unixepoch()
+ WHERE workspace=OLD.workspace AND lead_id=OLD.lead_id AND assignee=OLD.member_id AND state IN ('OPEN','RETURNED','SUBMITTED');
+END;
+CREATE TRIGGER IF NOT EXISTS task_assignment_changed AFTER UPDATE OF member_id ON assignment
+WHEN NEW.member_id<>OLD.member_id
+BEGIN
+ UPDATE work_task SET state='CANCELLED',last_actor=NULL,last_note='Lead reassigned',updated_at=unixepoch()
+ WHERE workspace=OLD.workspace AND lead_id=OLD.lead_id AND assignee=OLD.member_id AND state IN ('OPEN','RETURNED','SUBMITTED');
+END;
+CREATE TRIGGER IF NOT EXISTS task_lead_restricted AFTER UPDATE OF permission,stage ON lead
+WHEN NEW.permission='BLOCKED' OR NEW.stage='HANDOVER'
+BEGIN
+ UPDATE work_task SET state='CANCELLED',last_actor=NULL,
+ last_note=CASE WHEN NEW.permission='BLOCKED' THEN 'Do not contact' ELSE 'Lead handed to sales' END,updated_at=unixepoch()
+ WHERE workspace=NEW.workspace AND lead_id=NEW.id AND state IN ('OPEN','RETURNED','SUBMITTED');
+END;
+CREATE TRIGGER IF NOT EXISTS task_permission_withdrawn AFTER UPDATE OF permission ON lead
+WHEN OLD.permission='APPROVED' AND NEW.permission='UNKNOWN'
+BEGIN
+ UPDATE work_task SET state='CANCELLED',last_actor=NULL,last_note='Contact permission requires fresh review',updated_at=unixepoch()
+ WHERE workspace=NEW.workspace AND lead_id=NEW.id AND kind='FOLLOW_UP' AND state IN ('OPEN','RETURNED','SUBMITTED');
+END;

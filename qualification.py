@@ -51,6 +51,13 @@ def is_synthetic(lead): return lead['source'] in ('Synthetic','Synthetic campaig
 def active_handover(db,workspace,lead):
     return db.execute("SELECT * FROM sales_handover WHERE workspace=? AND lead_id=? AND status IN ('PENDING','ACCEPTED')",(workspace,lead)).fetchone()
 
+def apply_restriction(db,user,lead,now):
+    """Internal transaction helper; caller must validate scope and record source evidence."""
+    db.execute("UPDATE lead SET permission='BLOCKED',stage='REVIEW' WHERE workspace=? AND id=?",(user['workspace'],lead))
+    db.execute('DELETE FROM assignment WHERE workspace=? AND lead_id=?',(user['workspace'],lead))
+    db.execute("UPDATE sales_handover SET status='CANCELLED',updated_at=?,resolution='Contact restriction recorded' WHERE workspace=? AND lead_id=? AND status IN ('PENDING','ACCEPTED')",(now,user['workspace'],lead))
+    identity.audit(db,user,'DO_NOT_CONTACT','Contact restriction recorded; internal handover cancelled',lead)
+
 def add_evidence(db,user,lead,signal,origin,source_ref,excerpt,attested):
     if user['role'] not in REVIEWERS|{'EXECUTIVE','SALES'}: raise PermissionError()
     if attested is not True or signal not in SIGNALS or origin not in ORIGINS: raise ValueError('Evidence declaration required')
@@ -74,10 +81,7 @@ def add_evidence(db,user,lead,signal,origin,source_ref,excerpt,attested):
         db.execute('INSERT INTO lead_evidence VALUES(?,?,?,?,?,?,?,?,?)',
                   (user['workspace'],ident,lead,signal,origin,source_ref,excerpt,user['id'],now))
         if signal=='OPT_OUT':
-            db.execute("UPDATE lead SET permission='BLOCKED',stage='REVIEW' WHERE workspace=? AND id=?",(user['workspace'],lead))
-            db.execute('DELETE FROM assignment WHERE workspace=? AND lead_id=?',(user['workspace'],lead))
-            db.execute("UPDATE sales_handover SET status='CANCELLED',updated_at=?,resolution='Contact restriction recorded' WHERE workspace=? AND lead_id=? AND status IN ('PENDING','ACCEPTED')",(now,user['workspace'],lead))
-            identity.audit(db,user,'DO_NOT_CONTACT','Contact restriction recorded; internal handover cancelled',lead)
+            apply_restriction(db,user,lead,now)
         else:
             # New evidence triggers a fresh review rather than inheriting prior approval.
             db.execute("UPDATE lead SET permission='UNKNOWN' WHERE workspace=? AND id=?",(user['workspace'],lead))

@@ -4,6 +4,7 @@ from http.cookies import SimpleCookie
 import identity
 import research
 import qualification
+import workstation
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -73,7 +74,7 @@ class Handler(BaseHTTPRequestHandler):
         ids={r['id'] for r in leads}
         activity=[] if user['role']=='HR' else [dict(r) for r in db.execute('''SELECT a.lead_id,a.event,a.detail,a.created,m.name actor FROM activity a
            JOIN member m ON m.workspace=a.workspace AND m.id=a.actor WHERE a.workspace=? ORDER BY a.id DESC LIMIT 100''',(user['workspace'],)) if r['lead_id'] in ids or (r['lead_id'] is None and user['role']=='CEO')]
-        return self.respond(200,{'user':dict(user),'leads':leads,'team':identity.team(db,user),'activity':activity,'research':research.campaign_view(db,user),'reports':research.reports(db,user,leads),'qualification':qualification.view(db,user,leads)})
+        return self.respond(200,{'user':dict(user),'leads':leads,'team':identity.team(db,user),'activity':activity,'research':research.campaign_view(db,user),'reports':research.reports(db,user,leads),'qualification':qualification.view(db,user,leads),'workstation':workstation.view(db,user)})
 
     def do_POST(self):
         if not self.guard(True): return self.respond(403,{'error':'Forbidden'})
@@ -122,6 +123,14 @@ class Handler(BaseHTTPRequestHandler):
                 qualification.handover(db,user,data['lead'],data['sales_id'],data['note'])
             elif self.path=='/api/handover-resolve':
                 qualification.resolve_handover(db,user,data['lead'],data['action'],data['note'])
+            elif self.path=='/api/task-create':
+                workstation.create_task(db,user,data['lead'],data['kind'],data['title'],data['details'],data['due'])
+            elif self.path=='/api/task-reschedule':
+                workstation.reschedule(db,user,data['task'],data['due'],data['note'])
+            elif self.path=='/api/task-transition':
+                workstation.transition(db,user,data['task'],data['action'],data['note'])
+            elif self.path=='/api/interaction':
+                workstation.record_interaction(db,user,data['lead'],data['channel'],data['direction'],data['outcome'],data['happened'],data['note'],data['attested'])
             elif self.path=='/api/assign':
                 identity.assign(db,user,data['lead'],data['member'],data['due'],data['reason'])
             elif self.path=='/api/review':

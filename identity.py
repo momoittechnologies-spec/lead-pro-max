@@ -1,6 +1,6 @@
 """Local sandbox identity and role policy. No network-facing deployment."""
 import hashlib, hmac, secrets, time, re, uuid
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 ROLES = {'CEO','HR','HEAD','SUPERVISOR','EXECUTIVE','SALES'}
 MANAGERS = {'CEO','HEAD','SUPERVISOR'}
@@ -63,7 +63,7 @@ def team(db,user):
 def assign(db,user,lead,member,due,reason):
     if user['role'] not in MANAGERS: raise PermissionError()
     if not isinstance(reason,str) or not 1<=len(reason.strip())<=500: raise ValueError('Enter an assignment reason.')
-    if not isinstance(due,str) or date.fromisoformat(due).isoformat()!=due or date.fromisoformat(due)<date.today(): raise ValueError('Choose today or a future date.')
+    if not isinstance(due,str) or date.fromisoformat(due).isoformat()!=due or date.fromisoformat(due)<datetime.now(timezone(timedelta(hours=5,minutes=30))).date(): raise ValueError('Choose today or a future date.')
     with db:
         target=db.execute("SELECT id,name FROM member WHERE workspace=? AND id=? AND active=1 AND role='EXECUTIVE'",(user['workspace'],member)).fetchone()
         prospect=db.execute('SELECT permission,stage FROM lead WHERE workspace=? AND id=?',(user['workspace'],lead)).fetchone()

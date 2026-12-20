@@ -1,6 +1,6 @@
 # LEAD PRO MAX · MOMO IT TECHNOLOGIES
 
-Phase 4 local qualification and research pilot. No paid API or package installation needed. The office portal remains a localhost development environment, not a production service.
+Phase 5 local marketing workstation, qualification and research pilot. No paid API or package installation needed. The office portal remains a localhost development environment, not a production service.
 
 ## Start on Windows
 
@@ -13,7 +13,7 @@ Download the repository ZIP (Code → Download ZIP) or update your local checkou
 - Sign in as the executive to view only assigned leads, inspect their dossiers and record research notes.
 - HR manages workforce without lead access. Marketing heads and supervisors assign leads and initiate research campaigns. The CEO and marketing head can edit the company profile.
 - Deactivation revokes sessions and unassigns cards.
-- Research, qualification and internal sales handover are available. Outbound delivery remains locked.
+- Research, qualification, workforce task review and internal sales handover are available. Outbound delivery remains locked.
 
 ## Try the research workflow
 
@@ -42,6 +42,16 @@ Use fictional data first. From Workforce, create an active Sales closer. In Qual
 5. Use Configure rubric (CEO or head only) to change the six weights, which must total 100, and the threshold (50–100). New policy versions require re-review for unhanded opportunities. Returning a handover, deactivating its closer, or submitting new evidence after a review also requires fresh approval.
 
 Website evidence is a manually entered public URL and redacted observation/excerpt, not an automated crawl or verified technical diagnostic. Direct buying signals and contact permission require a human-entered direct prospect communication reference; public directories cannot establish them. Do not enter personal contacts, patient data, confidential client records, or private correspondence. The pilot does not independently validate operator claims.
+
+## Try Phase 5 · Daily workstation
+
+1. In Workforce create a fictional marketing executive and optionally a supervisor. Assign a synthetic lead from Lead intelligence to the executive with a due date.
+2. Open Daily workstation as the CEO/supervisor or assigned executive. Check the seven-day IST calendar, actionable/overdue counts and assignment cards. Select **+ Task** on the card to plan research or an internal review; follow-up planning requires a reviewed contact-permission marker. Choose an IST deadline. A task never sends a message or starts a call.
+3. Sign in as the assigned executive. Submit a redacted work result for review or reschedule an open/returned task. The supervisor, marketing head or CEO can approve, return with a note or cancel it. The task history captures the actor, reason, state and deadline changes.
+4. Log a fictional completed interaction with a redacted note and attestation. An internal research update does not imply prospect interest. Non-opt-out outcomes do not change qualification or permission; submit separate evidence if appropriate. To test an opt-out, choose a simulated inbound email or phone interaction with outcome Opt out. The portal logs the restriction, removes the assignment and cancels incomplete tasks atomically.
+5. Check supervisor workload cards. Overdue means an open/returned task's due timestamp has passed. Submitted tasks await review; they are not counted as actionable. Seven-day counts cover today plus the preceding six IST dates. Executive views only show their currently assigned leads and their own interaction records; managers retain historical task and interaction records. No employee ranking or inferred performance score is used. Calendar and due indicators update when refreshed; no external notifications/calendar sync yet.
+
+Reassignment, deactivation, handover and contact blocking cancel open, returned or submitted work. Approved tasks remain historical. A new permission review requirement cancels active follow-up planning tasks. Do not record actual customer contacts, patient information or sensitive correspondence in this sandbox. Use synthetic test records and redacted business facts only.
 
 ## Developer checks
 

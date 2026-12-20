@@ -4,7 +4,8 @@ from http.server import HTTPServer
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from office import Handler, connect, seed
-import identity, research, worker
+import identity, research, worker, workstation
+import time
 
 class ResearchHTTP(unittest.TestCase):
     def setUp(self):
@@ -14,6 +15,7 @@ class ResearchHTTP(unittest.TestCase):
         with db:
             identity.add_member(db,'demo','ceo','Test CEO','CEO','test-password-123')
             identity.add_member(db,'demo','hr1','Test HR','HR','test-password-123')
+            identity.add_member(db,'demo','exec1','Test Executive','EXECUTIVE','test-password-123')
             identity.add_member(db,'demo','sales1','Test Sales','SALES','test-password-123')
         db.close()
         server=HTTPServer(('127.0.0.1',0),Handler);self.server=server
@@ -87,3 +89,28 @@ class ResearchHTTP(unittest.TestCase):
         _,_,raw=self.req('/api/office',cookie=s);self.assertEqual(json.loads(raw)['leads'],[])
         _,_,raw=self.req('/api/office',cookie=c);self.assertEqual(json.loads(raw)['qualification']['items']['0']['status'],'DO_NOT_CONTACT')
         self.assertEqual(self.req('/api/handover',{'lead':'0','sales_id':sales_id,'note':'Not allowed'},c,csrf)[0],400)
+
+    def test_workstation_http(self):
+        c,csrf,office=self.login('ceo')
+        exec_id=next(m['id'] for m in office['team'] if m['username']=='exec1')
+        self.assertEqual(self.req('/api/assign',{'lead':'0','member':exec_id,'due':workstation.day(time.time()),'reason':'Fictional assignment'},c,csrf)[0],200)
+        e,ec,office=self.login('exec1')
+        self.assertEqual(len(office['workstation']['assignments']),1)
+        task={'lead':'0','kind':'RESEARCH','title':'Research sample','details':'Check public evidence','due':workstation.local_stamp(time.time()+3600)}
+        self.assertEqual(self.req('/api/task-create',task,e)[0],403)
+        self.assertEqual(self.req('/api/task-create',task,e,ec)[0],200)
+        _,_,raw=self.req('/api/office',cookie=e)
+        tid=json.loads(raw)['workstation']['tasks'][0]['id']
+        self.assertEqual(self.req('/api/task-transition',{'task':tid,'action':'APPROVE','note':'Invalid'},e,ec)[0],403)
+        self.assertEqual(self.req('/api/task-transition',{'task':tid,'action':'SUBMIT','note':'Sample result'},e,ec)[0],200)
+        self.assertEqual(self.req('/api/task-transition',{'task':tid,'action':'APPROVE','note':'Reviewed'},c,csrf)[0],200)
+        self.assertEqual(self.req('/api/task-create',task,e,ec)[0],200)
+        self.assertEqual(self.req('/api/interaction',{'lead':'0','channel':'EMAIL','direction':'INBOUND','outcome':'OPT_OUT','happened':workstation.local_stamp(time.time()),'note':'Fictional stop request','attested':True},e,ec)[0],200)
+        _,_,raw=self.req('/api/office',cookie=c);data=json.loads(raw)
+        self.assertEqual({t['state'] for t in data['workstation']['tasks']},{'CANCELLED','APPROVED'})
+        self.assertEqual(data['qualification']['items']['0']['status'],'DO_NOT_CONTACT')
+        _,_,raw=self.req('/api/office',cookie=e)
+        self.assertEqual(json.loads(raw)['workstation']['tasks'],[])
+        h,hc,office=self.login('hr1')
+        self.assertIsNone(office['workstation'])
+        self.assertEqual(self.req('/api/task-create',task,h,hc)[0],403)
