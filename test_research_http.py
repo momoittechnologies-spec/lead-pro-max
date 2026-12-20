@@ -259,3 +259,58 @@ class ResearchHTTP(unittest.TestCase):
         self.assertEqual(len(parsed['leads']),1)
         self.assertEqual(self.req('/api/section/activity?limit=5&offset=0',cookie=c)[0],200)
         self.assertEqual(self.req('/api/section/leads?unknown=1',cookie=c)[0],400)
+
+    def test_phase11_endpoints_backup_csv_accounts_and_ai(self):
+        from pathlib import Path
+        c,csrf,office=self.login('ceo')
+        # Multi-region + offset + subclass campaign wiring.
+        camp={'title':'Telangana offset test','sector':'HEALTHCARE','region':'Telangana','source':'DEMO','limit_count':2,'query_offset':20,'include_subclasses':True,'approve_public_source':False}
+        self.assertEqual(self.req('/api/campaign',camp,c,csrf)[0],200)
+        _,_,raw=self.req('/api/section/research',cookie=c)
+        saved=json.loads(raw)['research']['campaigns'][0]
+        self.assertEqual((saved['region'],saved['query_offset'],saved['include_subclasses']),('Telangana',20,1))
+        # Manual lead with formula-like name + AI feedback.
+        self.assertEqual(self.req('/api/manual-lead',{'name':'=CMD|Calc!A0','synthetic':True,'source_ref':'Fictional case','evidence':'Fictional test org'},c,csrf)[0],200)
+        self.assertEqual(self.req('/api/ai-feedback',{'target_kind':'RESEARCH','target_id':'0','rating':'USEFUL','note':'Clear question'},c,csrf)[0],200)
+        # Redacted CSV export neutralizes spreadsheet formula injection and restricts roles.
+        status,headers,csv_raw=self.req('/api/export/pipeline.csv',cookie=c)
+        self.assertEqual(status,200)
+        self.assertIn('text/csv',headers['Content-Type'])
+        csv_text=csv_raw.decode('utf-8')
+        self.assertIn("'=CMD|Calc!A0",csv_text)
+        self.assertNotIn('Fictional test org',csv_text)
+        e,ec,_=self.login('exec1')
+        self.assertEqual(self.req('/api/export/pipeline.csv',cookie=e)[0],403)
+        self.assertEqual(self.req('/api/backup',{},e,ec)[0],403)
+        # CEO-triggered verified local backup writes to configured backup_dir and hides absolute path.
+        self.server.db_path=Path(self.path)
+        self.server.backup_dir=Path(self.path).parent/'backups'
+        status,_,braw=self.req('/api/backup',{},c,csrf)
+        self.assertEqual(status,200)
+        bres=json.loads(braw)
+        self.assertTrue(bres['file'].endswith('.sqlite'))
+        self.assertNotIn('\\',bres['file']); self.assertNotIn('/',bres['file'])
+        self.assertTrue((self.server.backup_dir/bres['file']).is_file())
+        # Password change & CEO reset/revoke HTTP flow.
+        exec_id=next(m['id'] for m in office['team'] if m['username']=='exec1')
+        self.assertEqual(self.req('/api/change-password',{'current_password':'test-password-123','new_password':'new-password-4567'},e,ec)[0],200)
+        self.assertEqual(self.req('/api/reset-password',{'member':exec_id,'new_password':'reset-password-9999'},c,csrf)[0],200)
+        self.assertEqual(self.req('/api/office',cookie=e)[0],401)
+        e2,_,eo=self.login_with('exec1','reset-password-9999')
+        self.assertEqual(eo['user']['must_change_password'],1)
+        self.assertEqual(self.req('/api/session-revoke',{'member':exec_id},c,csrf)[0],200)
+        self.assertEqual(self.req('/api/office',cookie=e2)[0],401)
+        # Command Centre includes previous_period deltas and ai_quality counts.
+        status,_,craw=self.req('/api/command-centre?source=SYNTHETIC&days=30',cookie=c)
+        self.assertEqual(status,200)
+        cdata=json.loads(craw)
+        self.assertIn('previous_period',cdata)
+        self.assertEqual(cdata['ai_quality'].get('USEFUL'),1)
+
+    def login_with(self,user,password):
+        status,headers,_=self.req('/api/login',{'username':user,'password':password})
+        self.assertEqual(status,200)
+        cookie=headers['Set-Cookie'].split(';')[0]
+        status,_,data=self.req('/api/office',cookie=cookie)
+        self.assertEqual(status,200)
+        return cookie,json.loads(data)['user']['csrf'],json.loads(data)

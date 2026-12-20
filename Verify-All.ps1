@@ -19,7 +19,9 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 node --check cloud/worker.mjs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host "`n=== 4. Cloud Worker tests (requires Node >= 22.13) ==="
+Write-Host "`n=== 4. Cloud Worker tests ==="
+node --test cloud/test_relay_compat.mjs
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $NodeVer = (node -p "process.versions.node").Trim()
 $Parts = $NodeVer.Split(".") | ForEach-Object { [int]$_ }
 if ($Parts[0] -gt 22 -or ($Parts[0] -eq 22 -and $Parts[1] -ge 13)) {

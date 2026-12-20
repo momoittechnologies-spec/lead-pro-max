@@ -602,4 +602,6 @@ function renderCommand(d){
  root.append(workforce);
 }
 $('command-source').onchange=loadCommand;$('command-days').onchange=loadCommand;$('command-refresh').onclick=refresh;
+$('command-export').onclick=()=>{window.location='/api/export/pipeline.csv'};
+$('command-backup').onclick=async()=>{const b=$('command-backup');b.disabled=true;try{const r=await api('backup',{});$('notice').textContent='Verified backup created: '+r.file;loadCommand()}catch(e){$('notice').textContent=e.message}finally{b.disabled=false}};
 refresh();

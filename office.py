@@ -1,7 +1,8 @@
 """Local development only. No cloud or outreach credentials required."""
-import json, sqlite3, threading, time, uuid, getpass, hmac
+import csv, io, json, sqlite3, threading, time, uuid, getpass, hmac
 from contextlib import contextmanager
 from http.cookies import SimpleCookie
+import backup
 import identity
 import research
 import qualification
@@ -63,6 +64,35 @@ def complete(db, workspace, token, result, now):
           WHERE workspace=? AND state='RUNNING' AND token=? AND expires>?""",
           (result,workspace,token,now)).rowcount == 1
 
+def _csv_cell(value):
+    s='' if value is None else str(value)
+    if s and s[0] in ('=','+','-','@','\t','\r'):
+        return "'"+s
+    return s
+
+def _export_pipeline_csv(db,user):
+    leads=identity.board(db,user)
+    qual=qualification.view(db,user,leads)['items']
+    sales=salesdesk.view(db,user)
+    deals_by_lead={}
+    if sales:
+        for d in sales['deals']:
+            deals_by_lead[d['lead_id']]=d
+    buf=io.StringIO(newline='')
+    writer=csv.writer(buf)
+    writer.writerow(['lead_id','name','source','stage','permission','qualification_status','score','deal_stage','forecast_inr','won_inr'])
+    for l in leads:
+        qitem=qual.get(l['id'],{})
+        deal=deals_by_lead.get(l['id'])
+        writer.writerow([_csv_cell(v) for v in (
+            l['id'],l['name'],l['source'],l['stage'],l['permission'],
+            qitem.get('status',''),qitem.get('review',{}).get('score','') if qitem.get('review') else '',
+            deal['stage'] if deal else '',
+            f"{deal['forecast_minor']/100:.2f}" if deal else '',
+            f"{deal['closed_amount_minor']/100:.2f}" if deal and deal['stage']=='WON' else '',
+        )])
+    return buf.getvalue().encode('utf-8')
+
 class Handler(BaseHTTPRequestHandler):
     timeout = 15
 
@@ -101,7 +131,7 @@ class Handler(BaseHTTPRequestHandler):
             return c['lpm'].value if 'lpm' in c else ''
         except Exception: return ''
 
-    def respond(self, status, obj, mime='application/json', cookie=None):
+    def respond(self, status, obj, mime='application/json', cookie=None, extra_headers=None):
         body=json.dumps(obj).encode() if mime=='application/json' else obj
         self.send_response(status)
         self.send_header('Content-Type',mime)
@@ -112,6 +142,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Referrer-Policy','no-referrer')
         self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()')
         self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        if extra_headers:
+            for k,v in extra_headers.items(): self.send_header(k,v)
         if cookie: self.send_header('Set-Cookie',cookie)
         self.end_headers(); self.wfile.write(body)
 
@@ -123,10 +155,15 @@ class Handler(BaseHTTPRequestHandler):
         try: path=urlsplit(self.path)
         except ValueError: return self.respond(400,{'error':'Invalid request path'})
         valid_sections={'/api/section/'+s for s in ('bootstrap','leads','research','qualification','workstation','email','sales','activity','team')}
-        if self.path!='/api/office' and path.path!='/api/command-centre' and path.path not in valid_sections: return self.respond(404,{'error':'Not found'})
+        if self.path!='/api/office' and path.path!='/api/command-centre' and path.path!='/api/export/pipeline.csv' and path.path not in valid_sections: return self.respond(404,{'error':'Not found'})
         with self.open_db() as db:
             user=identity.authenticate(db,self.token())
             if not user: return self.respond(401,{'error':'Sign in required'})
+            if path.path=='/api/export/pipeline.csv':
+                if user['role'] not in {'CEO','HEAD'} or path.query: return self.respond(403 if user['role'] not in {'CEO','HEAD'} else 400,{'error':'Forbidden' if user['role'] not in {'CEO','HEAD'} else 'Invalid export request'})
+                csv_bytes=_export_pipeline_csv(db,user)
+                with db: identity.audit(db,user,'EXPORT_PIPELINE_CSV','Exported redacted pipeline summary CSV')
+                return self.respond(200,csv_bytes,'text/csv; charset=utf-8',extra_headers={'Content-Disposition':'attachment; filename="lpm-pipeline-redacted.csv"'})
             if path.path=='/api/command-centre':
                 if user['role']!='CEO': return self.respond(403,{'error':'Forbidden'})
                 try:
@@ -269,6 +306,25 @@ class Handler(BaseHTTPRequestHandler):
                     research.manual_lead(db,user,data['name'],data['synthetic'],data['source_ref'],data['evidence'])
                 elif self.path=='/api/ai-feedback':
                     research.ai_feedback(db,user,data['target_kind'],data['target_id'],data['rating'],data.get('note',''))
+                elif self.path=='/api/backup':
+                    if user['role']!='CEO': raise PermissionError()
+                    db_file=getattr(self.server,'db_path',None)
+                    if db_file is None or not Path(db_file).is_file():
+                        raise ValueError('Backup unavailable for in-memory database.')
+                    bdir=getattr(self.server,'backup_dir',Path(db_file).parent/'backups')
+                    try:
+                        created=backup.create(Path(db_file),Path(bdir),keep=7)
+                    except Exception as exc:
+                        with db:
+                            now_b=int(time.time())
+                            db.execute("INSERT INTO bridge_runtime(workspace,state,updated,backup_status,error) VALUES(?,'STOPPED',?,'ERROR','') ON CONFLICT(workspace) DO UPDATE SET updated=excluded.updated,backup_status='ERROR'",(user['workspace'],now_b))
+                            identity.audit(db,user,'BACKUP_FAILED',f'Manual backup failed ({type(exc).__name__})')
+                        raise ValueError('Backup failed. Check disk space and directory permissions.') from exc
+                    with db:
+                        now_b=int(time.time())
+                        db.execute("INSERT INTO bridge_runtime(workspace,state,updated,last_backup,backup_status,error) VALUES(?,'STOPPED',?,?,'OK','') ON CONFLICT(workspace) DO UPDATE SET updated=excluded.updated,last_backup=excluded.last_backup,backup_status='OK'",(user['workspace'],now_b,now_b))
+                        identity.audit(db,user,'BACKUP_CREATED',created.name)
+                    return self.respond(200,{'ok':True,'file':created.name})
                 elif self.path=='/api/qualification-policy':
                     qualification.save_policy(db,user,data['weights'],data['threshold'])
                 elif self.path=='/api/evidence':
