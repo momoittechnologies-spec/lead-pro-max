@@ -40,6 +40,12 @@ test('locked by default; exact origin, distinct secrets, session and CSRF bounda
  assert.equal((await f.call('/',{otherEnv:{...f.env,BRIDGE_KEY_SHA256:f.env.CEO_KEY_SHA256}})).status,503);
  assert.equal((await f.call('/',{host:'https://wrong.example'})).status,404);
  assert.equal((await f.call('/')).status,200);
+ const tracked=await f.call('/?utm_source=chatgpt.com');
+ assert.equal(tracked.status,200);
+ assert.equal(tracked.data,(await f.call('/')).data);
+ assert.equal((await f.call('/api/office?utm_source=chatgpt.com')).status,404);
+ assert.equal((await f.call('/api/login?utm_source=chatgpt.com',{method:'POST',data:{key:CEO}})).status,404);
+ assert.equal((await f.call('/ui.js?x=1')).status,404);
  assert.equal((await f.call('/api/office')).status,401);
  assert.equal((await f.call('/api/login',{method:'POST',data:{key:BRIDGE}})).status,401);
  assert.equal((await f.machine('claim',{mode:'demo'})).status,200);
