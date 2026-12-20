@@ -1,6 +1,6 @@
 # LEAD PRO MAX · MOMO IT TECHNOLOGIES
 
-Phase 8 CEO command centre, local sales closing, email intelligence, marketing workstation, qualification and research pilot. No paid API or package installation needed. The office portal remains a localhost development environment, not a production service.
+Phase 9 Office Connect infrastructure, CEO command centre, local sales closing, email intelligence, marketing workstation, qualification and research pilot. No paid API or package installation needed. The office portal remains a localhost development environment, not a production service.
 
 ## Start on Windows
 
@@ -94,6 +94,14 @@ The CEO now lands on the executive dashboard after signing in. Choose **Organisa
 - **Worker status:** current workspace heartbeat, reported mode and state, 09:00–17:00 IST schedule, source/Qwen compatibility. A heartbeat older than 180 seconds is stale. Telemetry does not prove that Ollama or the GPU is healthy. The portal cannot process AI work when its office worker is unavailable.
 
 Click a department/action link to investigate the underlying workflow. The sales link sets the selected source; other departments retain their own source visibility and can include both sources. The executive analytics endpoint is read-only and requires an authenticated CEO session. All queries are workspace-scoped and omit raw lead evidence, notes, contact details and email bodies. Reporting reads the current local database; no cloud sync/export, automatic actions, external analytics, model calls or paid services are added. The dashboard uses responsive cards and native progress charts rather than spreadsheets.
+
+## Phase 9 · Office Connect & infrastructure
+
+Office Connect adds an independent Cloudflare Worker/D1 control portal, with a persistent synthetic research-request queue, status snapshots and separate CEO access/machine credentials. The office PC connects outbound over HTTPS, imports each request once, and processes jobs with the existing office-hours worker. If the PC is off, the cloud request remains queued and the last snapshot is labelled stale. The full employee application stays local; it is not served from Cloudflare.
+
+The connected worker also creates verified local database backups, supports non-destructive restore staging and uses an OS lock to avoid simultaneous local workers. Optional Windows Task Scheduler registration starts it at logon/9 AM. Real organisation aggregates are opt-in and actual lead-level information is not published. No new paid dependencies, voice agents or sending features.
+
+Follow the **[Phase 9 deployment and pairing runbook](cloud/DEPLOYMENT.md)**. Deployment requires a new dedicated D1 database, actual Worker origin and locally generated independent secret fingerprints; no secrets are preconfigured. Until paired and tested, the existing localhost office remains fully independent.
 
 ## Developer checks
 

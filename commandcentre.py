@@ -169,7 +169,11 @@ def snapshot(db, ws, source, days, now):
     worker_pending=research_counts['queued']+research_counts['expired']+campaign_states['QUEUED']+campaign_states['EXPIRED']+draft_states['QUEUED']+draft_expired
     if worker_pending and (worker['status']!='RECENT_HEARTBEAT' or not worker['source_compatible'] or (draft_states['QUEUED'] and not worker['qwen_compatible'])):
         alert(worker_pending,'Worker queue needs attention','research','Worker paused, stale, stopped or not in matching mode; check office hours and status.')
+    infra=next(iter(rows('bridge_runtime','state,updated,last_sync,last_backup,backup_status,error')),None)
+    imports=db.execute('SELECT count(*) FROM bridge_import WHERE workspace=?',(ws,)).fetchone()[0]
+    # Workspace-wide infrastructure telemetry; independent of selected lead source/period.
     return {
+        'infrastructure':{'bridge':infra,'imported_requests':imports},
         'source':source,'days':days,'as_of':now,'from':first_day.isoformat(),'to':today.isoformat(),
         'funnel':{'discovered':len(leads),'reviewed':len(latest),'handed_over':len({h['lead_id'] for h in handovers.values()}),
                   'accepted':len({handovers[d]['lead_id'] for d in deals}),'won':len({handovers[d['id']]['lead_id'] for d in won})},

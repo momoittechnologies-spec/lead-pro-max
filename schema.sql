@@ -385,3 +385,22 @@ BEGIN
  INSERT INTO deal_event(workspace,deal_id,event,actor,note,created)
  VALUES(NEW.workspace,NEW.id,'DEAL_'||NEW.stage,NULL,NEW.close_note,NEW.updated);
 END;
+
+-- Phase 9: local idempotent receipt of cloud requests and non-secret infrastructure status.
+CREATE TABLE IF NOT EXISTS bridge_import (
+ workspace TEXT NOT NULL REFERENCES workspace(id), request_id TEXT NOT NULL,
+ campaign_id TEXT NOT NULL, sector TEXT NOT NULL, limit_count INTEGER NOT NULL,
+ imported_at INTEGER NOT NULL,
+ PRIMARY KEY(workspace,request_id),
+ UNIQUE(workspace,campaign_id),
+ FOREIGN KEY(workspace,campaign_id) REFERENCES campaign(workspace,id)
+);
+CREATE TABLE IF NOT EXISTS bridge_runtime (
+ workspace TEXT PRIMARY KEY REFERENCES workspace(id),
+ state TEXT NOT NULL CHECK(state IN ('READY','PAUSED','OFFLINE','STOPPED')),
+ updated INTEGER NOT NULL,
+ last_sync INTEGER,
+ last_backup INTEGER,
+ backup_status TEXT NOT NULL DEFAULT 'NOT_RUN' CHECK(backup_status IN ('NOT_RUN','OK','ERROR')),
+ error TEXT NOT NULL DEFAULT '' CHECK(error IN ('','UNAVAILABLE','AUTH','INVALID','CONFLICT'))
+);

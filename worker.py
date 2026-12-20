@@ -9,6 +9,7 @@ from urllib.error import HTTPError, URLError
 from office import connect, ROOT
 import research
 import emaildesk
+from processlock import worker_lock
 
 IST=timezone(timedelta(hours=5,minutes=30))
 def office_open(now=None):
@@ -65,22 +66,23 @@ def main():
     if args.mode=='live' and args.after_hours_demo: parser.error('Live mode must follow office hours')
     path=ROOT/'.data'/'demo.sqlite'
     if not path.exists(): parser.error('Start the office portal first.')
-    db=connect(path)
-    if not db.execute("SELECT 1 FROM workspace WHERE id='demo'").fetchone(): parser.error('Start the office portal first.')
-    print(f'LEAD PRO MAX worker | {args.mode} | Office hours 09:00–17:00 IST',flush=True)
-    try:
-        while True:
-            if office_open() or args.after_hours_demo:
-                print(step(db,'demo',args.mode),flush=True)
-            else:
-                research.heartbeat(db,'demo',args.mode,'PAUSED_OUTSIDE_HOURS',int(time.time()))
-                print('Paused until office hours',flush=True)
-            if args.once: break
-            time.sleep(15)
-    except KeyboardInterrupt:
-        print('Worker stopped; unfinished leases recover after expiry.',flush=True)
-    finally:
-        research.heartbeat(db,'demo',args.mode,'STOPPED',int(time.time()))
-        db.close()
+    with worker_lock(ROOT/'.data'/'worker.lock'):
+        db=connect(path)
+        if not db.execute("SELECT 1 FROM workspace WHERE id='demo'").fetchone(): parser.error('Start the office portal first.')
+        print(f'LEAD PRO MAX worker | {args.mode} | Office hours 09:00–17:00 IST',flush=True)
+        try:
+            while True:
+                if office_open() or args.after_hours_demo:
+                    print(step(db,'demo',args.mode),flush=True)
+                else:
+                    research.heartbeat(db,'demo',args.mode,'PAUSED_OUTSIDE_HOURS',int(time.time()))
+                    print('Paused until office hours',flush=True)
+                if args.once: break
+                time.sleep(15)
+        except KeyboardInterrupt:
+            print('Worker stopped; unfinished leases recover after expiry.',flush=True)
+        finally:
+            research.heartbeat(db,'demo',args.mode,'STOPPED',int(time.time()))
+            db.close()
 
 if __name__=='__main__': main()

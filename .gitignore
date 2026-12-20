@@ -6,3 +6,7 @@
 *.log
 __pycache__/
 .venv/
+.wrangler/
+node_modules/
+cloud/wrangler.toml
+cloud/.dev.vars*

@@ -1,0 +1,121 @@
+"""Offline infrastructure tests: no real cloud or model requests."""
+from datetime import datetime
+from pathlib import Path
+import json
+import sqlite3
+import tempfile
+import unittest
+from urllib.error import HTTPError
+import backup
+import bridge
+import commandcentre
+import research
+import worker
+import workstation as w
+from office import connect, seed
+from processlock import worker_lock
+
+class Infrastructure(unittest.TestCase):
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
+        self.root=Path(temp.name);self.path=self.root/'demo.sqlite'
+        self.db=connect(self.path);self.addCleanup(self.db.close);seed(self.db);research.ensure_profile(self.db,'demo')
+        with self.db:
+            self.db.execute("INSERT INTO member(workspace,id,username,name,role,salt,password_hash) VALUES('demo','ceo','ceo','Sensitive CEO','CEO','salt','hash')")
+            self.db.execute("INSERT INTO lead(workspace,id,name,source) VALUES('demo','org','PRIVATE PROSPECT','Wikidata')")
+            self.db.execute("INSERT INTO workspace VALUES('other','Other')")
+        self.now=int(datetime(2026,12,20,10,tzinfo=w.IST).timestamp())
+        self.job=dict(id='1'*32,sector='HEALTHCARE',limit_count=2,expires=self.now+300,token='a'*64)
+        self.cfg=dict(origin='https://leadpromax-office.test-account.workers.dev',key='b'*64,mode='demo',share_organisation=False)
+    def test_idempotent_atomic_import_and_dedup(self):
+        self.assertEqual(bridge.import_request(self.db,'demo',self.job,self.now),'IMPORTED')
+        self.assertEqual(bridge.import_request(self.db,'demo',self.job|{'token':'c'*64},self.now),'IMPORTED')
+        self.assertEqual(self.db.execute('SELECT count(*) FROM campaign').fetchone()[0],1)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM bridge_import').fetchone()[0],1)
+        self.assertEqual(self.db.execute('SELECT source FROM campaign').fetchone()[0],'DEMO')
+        with self.assertRaises(ValueError):
+            bridge.import_request(self.db,'demo',self.job|{'limit_count':3},self.now)
+        self.assertEqual(bridge.import_request(self.db,'demo',self.job|{'id':'2'*32},self.now),'DEFER')
+        self.assertEqual(self.db.execute('SELECT count(*) FROM bridge_import').fetchone()[0],1)
+        for _ in range(3):
+            worker.step(self.db,'demo','demo',now=lambda:self.now)
+        self.assertEqual(bridge.import_request(self.db,'demo',self.job|{'id':'2'*32},self.now),'IMPORTED')
+    def test_invalid_cloud_contract_and_outside_hours(self):
+        for changes in ({'source':'WIKIDATA'},{'sector':'UNKNOWN'},{'limit_count':True},{'token':'not-secret'},{'expires':self.now},{'id':'a'*65}):
+            with self.assertRaises((ValueError,TypeError)):
+                bridge.import_request(self.db,'demo',self.job|changes,self.now)
+        after=int(datetime(2026,12,20,18,tzinfo=w.IST).timestamp())
+        self.assertEqual(bridge.import_request(self.db,'demo',self.job|{'expires':after+300},after),'DEFER')
+        self.assertEqual(self.db.execute('SELECT count(*) FROM bridge_import').fetchone()[0],0)
+    def test_lost_ack_replays_same_request_and_local_ai_work_survives(self):
+        calls=[]
+        def lost_ack(cfg,action,data):
+            calls.append(action)
+            if action=='claim':return {'job':self.job}
+            raise TimeoutError('simulated ACK loss')
+        with self.assertRaises(TimeoutError):
+            bridge.pull(self.db,'demo',self.cfg,lost_ack,clock=lambda:self.now)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM bridge_import').fetchone()[0],1)
+        def retry(cfg,action,data):
+            if action=='claim':return {'job':self.job|{'token':'c'*64}}
+            self.assertEqual(data['outcome'],'IMPORTED')
+            return {'ok':True}
+        self.assertTrue(bridge.pull(self.db,'demo',self.cfg,retry,clock=lambda:self.now))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM campaign').fetchone()[0],1)
+        self.assertFalse(bridge.pull(self.db,'demo',self.cfg|{'mode':'live'},lambda *a:self.fail('live claimed demo'),clock=lambda:self.now))
+    def test_aggregate_only_snapshot_and_mode(self):
+        report=bridge.build_snapshot(self.db,'demo',self.cfg,'READY',self.now)
+        self.assertEqual(report['synthetic']['leads'],3)
+        self.assertIsNone(report['organisation'])
+        self.assertEqual(report['active_members'],1)
+        report=bridge.build_snapshot(self.db,'demo',self.cfg|{'share_organisation':True},'READY',self.now)
+        self.assertEqual(report['organisation']['leads'],1)
+        serial=json.dumps(report)
+        for forbidden in ('PRIVATE PROSPECT','Sensitive CEO',self.cfg['key'],'password_hash','salt','services','username'):
+            self.assertNotIn(forbidden,serial)
+        def transport(cfg,action,payload):
+            self.assertEqual(action,'snapshot');self.assertIsNone(payload['organisation']);return {'ok':True}
+        self.assertTrue(bridge.sync(self.db,'demo',self.cfg,'READY',transport))
+        runtime=bridge.runtime(self.db,'demo')
+        self.assertIsNotNone(runtime['last_sync'])
+        def fail(*_):raise HTTPError('https://fake',401,'unauthorized',{},None)
+        self.assertFalse(bridge.sync(self.db,'demo',self.cfg,'READY',fail))
+        self.assertEqual(bridge.runtime(self.db,'demo')['error'],'AUTH')
+        self.assertEqual(bridge.runtime(self.db,'demo')['last_sync'],runtime['last_sync'])
+        d=commandcentre.view(self.db,bridge.local_ceo(self.db,'demo'))
+        self.assertEqual(d['infrastructure']['bridge']['state'],'OFFLINE')
+    def test_config_scope_and_file_lock(self):
+        cfg_path=self.root/'cfg.json';cfg_path.write_text(json.dumps(self.cfg))
+        self.assertEqual(bridge.config_read(cfg_path),self.cfg)
+        for origin in ('http://leadpromax-office.test-account.workers.dev','https://evil.com','https://leadpromax-office.test-account.workers.dev/abc','https://leadpromax-office.test-account.workers.dev@evil.com'):
+            cfg_path.write_text(json.dumps(self.cfg|{'origin':origin}))
+            with self.assertRaises(ValueError):bridge.config_read(cfg_path)
+        lock=self.root/'worker.lock'
+        with worker_lock(lock):
+            with self.assertRaises(RuntimeError):
+                with worker_lock(lock):pass
+        with worker_lock(lock):pass
+    def test_verified_backup_restore_and_retention(self):
+        with self.db:
+            self.db.execute("INSERT INTO session VALUES('testsession','demo','ceo','csrf',9999999999)")
+        bridge.import_request(self.db,'demo',self.job,self.now)
+        directory=self.root/'backups'
+        first=backup.create(self.path,directory,keep=1)
+        second=backup.create(self.path,directory,keep=1)
+        self.assertFalse(first.exists());self.assertTrue(second.exists())
+        # Original data remains accessible, and restore creates a separate verified file.
+        staged=self.root/'restored.sqlite'
+        backup.stage_restore(second,staged)
+        with sqlite3.connect(staged) as r:
+            self.assertEqual(r.execute('SELECT count(*) FROM session').fetchone()[0],0)
+            self.assertEqual(r.execute('SELECT count(*) FROM bridge_import').fetchone()[0],1)
+            self.assertEqual(r.execute('PRAGMA integrity_check').fetchone()[0],'ok')
+        self.assertEqual(self.db.execute('SELECT count(*) FROM session').fetchone()[0],1)
+        with self.assertRaises(FileExistsError):backup.stage_restore(second,staged)
+        with self.assertRaises(FileExistsError):backup.stage_restore(second,self.path)
+        corrupt=self.root/'bad.sqlite';corrupt.write_bytes(b'not sqlite')
+        with self.assertRaises((sqlite3.DatabaseError,ValueError)):
+            backup.stage_restore(corrupt,self.root/'invalid.sqlite')
+        self.assertFalse((self.root/'invalid.sqlite').exists())
+
+if __name__=='__main__':unittest.main()
