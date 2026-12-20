@@ -15,7 +15,7 @@ function signIn(){
  if($('modal').open)$('modal').close();
  for(const id of ['metrics','recent','history','columns','members','services','campaigns','qual-summary','rubric-weights','qual-cards','fields','work-metrics','work-calendar','work-assignments','work-tasks','work-team','work-interactions','email-metrics','email-campaigns','email-drafts','email-reply-stats','sales-metrics','sales-incoming','sales-board','sales-meetings','sales-team'])$(id).replaceChildren();
  for(const id of ['who','welcome','notice','company-name','ideal-client','worker-detail','worker-sidebar','rubric-version','rubric-threshold','modal-title','form-error','work-date-filter'])$(id).textContent='';
- $('search').value='';$('qual-filter').value='ALL';$('work-filter').value='ALL';$('email-state-filter').value='ALL';$('sales-source-filter').value='ALL';$('sales-stage-filter').value='ALL';$('email-campaign-filter').replaceChildren(new Option('All campaigns','ALL'));$('office').hidden=true;$('login').hidden=false;$('login-form').reset()
+ $('search').value='';$('qual-search').value='';$('qual-source-filter').value='ALL';$('qual-filter').value='ALL';$('work-search').value='';$('work-filter').value='ALL';$('email-search').value='';$('email-state-filter').value='ALL';$('activity-search').value='';$('sales-source-filter').value='ALL';$('sales-stage-filter').value='ALL';$('password-banner').hidden=true;$('email-campaign-filter').replaceChildren(new Option('All campaigns','ALL'));$('office').hidden=true;$('login').hidden=false;$('login-form').reset()
 }
 async function refresh(){try{const first=!state;state=await api('office');if(first){const h=location.hash.replace(/^#\/?/,'');if(['command','overview','research','board','qualification','workstation','email','sales','team','activity'].includes(h))view=h;else if(state.user.role==='CEO')view='command'}$('office').hidden=false;$('login').hidden=true;render()}catch(e){if(e.status===401)signIn();else $('notice').textContent=e.message}}
 $('login-form').addEventListener('submit',async e=>{e.preventDefault();$('login-error').textContent='';try{await api('login',Object.fromEntries(new FormData(e.target)));e.target.reset();await refresh()}catch(err){$('login-error').textContent=err.message}});
@@ -25,16 +25,20 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>setView(b.datas
 function render(){const {user,leads,team,activity}=state;const hr=user.role==='HR';const canTeam=managers.includes(user.role)||hr;for(const b of document.querySelectorAll('nav button'))b.hidden=(b.dataset.view==='command'&&user.role!=='CEO')||(hr&&['board','activity','qualification'].includes(b.dataset.view))||(!canTeam&&b.dataset.view==='team')||(!state.research&&b.dataset.view==='research')||(!state.workstation&&b.dataset.view==='workstation')||(!state.email&&b.dataset.view==='email')||(!state.sales&&b.dataset.view==='sales');
  if(view==='command'&&user.role!=='CEO'||hr&&['board','activity','qualification'].includes(view)||!canTeam&&view==='team'||!state.research&&view==='research'||!state.workstation&&view==='workstation'||!state.email&&view==='email'||!state.sales&&view==='sales')view='overview';
  $('who').textContent=user.name+' · '+roles[user.role];$('welcome').textContent='Welcome, '+user.name.split(' · ')[0];
+ $('password-banner').hidden=!user.must_change_password;
  const metrics=hr?[['Team members',team.length],['Active members',team.filter(x=>x.active).length]]:[['Organisations',leads.length],['Research queued',leads.filter(x=>x.permission!=='BLOCKED'&&state.reports?.[x.id]?.state==='QUEUED').length],['Assigned',leads.filter(x=>x.member_id).length],['Ready for handover',leads.filter(x=>state.qualification?.items[x.id]?.status==='READY_FOR_HANDOVER').length],['Sales handovers',leads.filter(x=>x.stage==='HANDOVER').length]];
  $('metrics').replaceChildren(...metrics.map(([name,n])=>{const c=el('div',undefined,'metric');c.append(el('small',name),el('strong',n));return c}));
- events($('recent'),activity.slice(0,6));events($('history'),activity);renderBoard();renderTeam();renderResearch();renderQualification();renderWorkstation();renderEmail();renderSales();setView(view);
+ events($('recent'),activity.slice(0,6));renderActivity();renderBoard();renderTeam();renderResearch();renderQualification();renderWorkstation();renderEmail();renderSales();setView(view);
 }
+function renderActivity(){if(!state)return;const term=($('activity-search').value||'').trim().toLowerCase();const items=!term?state.activity:state.activity.filter(a=>a.event.toLowerCase().includes(term)||a.detail.toLowerCase().includes(term)||a.actor.toLowerCase().includes(term));events($('history'),items)}
+$('activity-search').oninput=renderActivity;
 function events(root,items){root.replaceChildren();if(!items.length)root.append(el('p','No activity recorded yet.','empty'));for(const a of items){const d=el('div',undefined,'event');d.append(el('strong',a.event.replaceAll('_',' ')),el('p',a.detail),el('small',a.actor+' · '+istStamp(a.created)));root.append(d)}}
 $('search').oninput=renderBoard;
 function renderBoard(){if(!state)return;const {user,leads}=state;$('columns').replaceChildren();const term=$('search').value.toLowerCase();for(const [stage,label] of [['RESEARCH','Research'],['REVIEW','Human review'],['HANDOVER','Handover']]){const items=leads.filter(l=>l.stage===stage&&l.name.toLowerCase().includes(term));const col=el('div',undefined,'column');const head=el('h3',label);head.append(el('span',items.length,'count'));col.append(head);if(!items.length)col.append(el('p','No organisations here.','empty'));for(const l of items){const c=el('article',undefined,'card');c.append(el('span',qualLabel(state.qualification.items[l.id]?.status),qualClass(state.qualification.items[l.id]?.status)),el('h3',l.name),el('p','Source: '+l.source+' · '+(state.reports?.[l.id]?.state||'No evidence queued')),el('p',state.qualification.items[l.id]?.handover?'Sales: '+state.qualification.items[l.id].handover.sales_name:l.assigned_to?'Assigned to '+l.assigned_to+' · Due '+l.due:'Unassigned'));if(l.reason)c.append(el('p',l.reason));if(state.reports?.[l.id]){const b=el('button','View research dossier');b.className='dossier-button';b.onclick=()=>dossier(l);c.append(b)}if(l.permission!=='BLOCKED'&&l.stage!=='HANDOVER'&&managers.includes(user.role)){const b=el('button','Assign executive');b.onclick=()=>assignment(l);c.append(b)}if(l.permission!=='BLOCKED'&&l.stage!=='HANDOVER'&&(managers.includes(user.role)||user.role==='EXECUTIVE')){const b=el('button','Add research note');b.onclick=()=>review(l);c.append(b)}const q=el('button','Qualification dossier');q.onclick=()=>qualificationDossier(l);c.append(q);col.append(c)}$('columns').append(col)}}
 function renderTeam(){const {user,team}=state;$('members').replaceChildren();$('add-member').hidden=!['CEO','HR'].includes(user.role);$('workspace-policy-btn').hidden=user.role!=='CEO';for(const m of team){const c=el('article',undefined,'person');c.append(el('div',m.name.slice(0,2).toUpperCase(),'avatar'),el('h3',m.name),el('p',roles[m.role]+' · '+m.username),el('span',(m.active?'Active':'Inactive')+(m.active_sessions?' · '+m.active_sessions+' session(s)':''),'tag'));if(m.must_change_password)c.append(el('small','Password change required','muted'));if(['CEO','HR'].includes(user.role)&&m.role!=='CEO'&&!(user.role==='HR'&&m.role==='HR')){const b=el('button',m.active?'Deactivate':'Reactivate');b.onclick=()=>{const impact=m.active?['Impact: revokes '+m.active_sessions+' active session(s), removes '+state.leads.filter(l=>l.member_id===m.id).length+' active lead assignment(s), cancels incomplete tasks/drafts, and returns unclosed sales handovers.']:['Restores login access. Assignments must be reassigned manually.'];openForm(b.textContent+' '+m.name,[el('p',impact[0])],async()=>api('member-active',{member:m.id,active:!m.active}))};c.append(b)}if(user.role==='CEO'&&m.role!=='CEO'){const reset=button('Reset password',()=>openForm('Reset password · '+m.name,[el('p','All active sessions for this member will be revoked and they will be flagged to change password.'),field('new_password','Temporary password (12–128 chars)','password')],d=>api('reset-password',{member:m.id,new_password:d.new_password})));const revoke=button('Revoke sessions',()=>openForm('Revoke sessions · '+m.name,[el('p','Immediately signs out '+m.name+' from all browsers.')],()=>api('session-revoke',{member:m.id})));c.append(reset,revoke)}$('members').append(c)}}
 $('workspace-policy-btn').onclick=()=>{const wp=state.workspace_policy||{require_two_person:false,idle_timeout:7200};const two=field('require_two_person','Two-person approval on ORG records','select',[['no','Off — single operator allowed'],['yes','On — preparer cannot self-approve']]);two.querySelector('select').value=wp.require_two_person?'yes':'no';const idle=field('idle_timeout','Idle session timeout (seconds, 300–28800)','number');const n=idle.querySelector('input');n.min=300;n.max=28800;n.value=wp.idle_timeout;openForm('Workspace security policy',[two,idle],d=>api('workspace-policy',{require_two_person:d.require_two_person==='yes',idle_timeout:Number(d.idle_timeout)}))};
 $('change-password').onclick=()=>openForm('Change your password',[el('p','Other browser sessions for your account will be revoked.'),field('current_password','Current password','password'),field('new_password','New password (12–128 chars)','password')],d=>api('change-password',d));
+$('banner-change-pw').onclick=()=>$('change-password').click();
 $('manual-lead-btn').onclick=()=>openForm('Add organisation record',[el('p','Enter an organisation name and public provenance URL (or fictional marker). Do not enter personal emails or phone numbers.'),field('name','Organisation name'),field('synthetic','Data source','select',[['yes','Fictional simulation'],['no','Organisation record']]),field('source_ref','Source URL or fictional reference'),field('evidence','Observed public facts (redacted)','textarea')],d=>api('manual-lead',{name:d.name,synthetic:d.synthetic==='yes',source_ref:d.source_ref,evidence:d.evidence}));
 function field(name,label,type='text',options){const l=el('label',label);let input;if(options){input=el('select');for(const [value,text] of options){const o=el('option',text);o.value=value;input.append(o)}}else if(type==='textarea')input=el('textarea');else{input=el('input');input.type=type}input.name=name;input.required=true;if(name==='password'){input.minLength=12;input.maxLength=128;input.autocomplete='new-password'}if(name==='due'&&type==='date'){input.min=state?.workstation?.today||new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}l.append(input);return l}
 function openForm(title,fields,action,backFn=null){modalBackFn=backFn;$('modal-back').hidden=!backFn;$('save-action').hidden=false;$('modal-title').textContent=title;$('fields').replaceChildren(...fields);$('form-error').textContent='';submitAction=action;if(!$('modal').open)$('modal').showModal()}
@@ -123,7 +127,8 @@ function scoreView(item){
 }
 function renderQualCards(){
  const q=state?.qualification;if(!q?.policy)return;
- const filter=$('qual-filter').value;const items=state.leads.map(lead=>({lead,item:q.items[lead.id]})).filter(x=>x.item&&(filter==='ALL'||x.item.status===filter||(filter==='HANDOVER'&&x.item.status.startsWith('HANDOVER'))||(filter==='REVIEW'&&['NOT_REVIEWED','RESEARCH_REQUIRED','REVIEW_REQUIRED','FIT_ONLY'].includes(x.item.status))));
+ const filter=$('qual-filter').value,src=$('qual-source-filter').value,term=($('qual-search').value||'').trim().toLowerCase();
+ const items=state.leads.map(lead=>({lead,item:q.items[lead.id]})).filter(x=>x.item&&(src==='ALL'||(src==='SYNTHETIC'&&x.item.synthetic)||(src==='ORG'&&!x.item.synthetic))&&(!term||x.lead.name.toLowerCase().includes(term)||x.lead.source.toLowerCase().includes(term))&&(filter==='ALL'||x.item.status===filter||(filter==='HANDOVER'&&x.item.status.startsWith('HANDOVER'))||(filter==='REVIEW'&&['NOT_REVIEWED','RESEARCH_REQUIRED','REVIEW_REQUIRED','FIT_ONLY'].includes(x.item.status))));
  const rank=x=>x.item.status==='READY_FOR_HANDOVER'?0:x.item.status.startsWith('HANDOVER')?1:x.item.status==='DO_NOT_CONTACT'?3:2;
  items.sort((a,b)=>rank(a)-rank(b)||((b.item.review?.score||0)-(a.item.review?.score||0))||a.lead.name.localeCompare(b.lead.name));
  $('qual-cards').replaceChildren();
@@ -133,7 +138,7 @@ function renderQualCards(){
  }
  if(!items.length)$('qual-cards').append(el('p','No matching opportunities.','empty'));
 }
-$('qual-filter').onchange=renderQualCards;
+$('qual-filter').onchange=renderQualCards;$('qual-source-filter').onchange=renderQualCards;$('qual-search').oninput=renderQualCards;
 $('edit-rubric').onclick=()=>{
  const q=state.qualification;
  const fields=Object.entries(q.criteria).map(([k,name])=>{const f=field(k,name+' points','number');const n=f.querySelector('input');n.min=0;n.max=100;n.step=1;n.value=q.policy.weights[k];return f});
@@ -232,9 +237,9 @@ function renderWorkstation(){
 }
 function renderWorkTasks(){
  const w=state?.workstation,root=$('work-tasks');root.replaceChildren();if(!w)return;
- const f=$('work-filter').value;
+ const f=$('work-filter').value,term=($('work-search').value||'').trim().toLowerCase();
  $('work-date-filter').textContent=workDate?'Showing tasks due '+workDate+' (IST).':'';
- const tasks=w.tasks.filter(t=>(!workDate||t.due_day===workDate)&&(f==='ALL'||f==='OVERDUE'&&t.overdue||f==='ACTIONABLE'&&['OPEN','RETURNED'].includes(t.state)||t.state===f));
+ const tasks=w.tasks.filter(t=>(!workDate||t.due_day===workDate)&&(!term||t.title.toLowerCase().includes(term)||t.lead_name.toLowerCase().includes(term)||t.details.toLowerCase().includes(term))&&(f==='ALL'||f==='OVERDUE'&&t.overdue||f==='ACTIONABLE'&&['OPEN','RETURNED'].includes(t.state)||t.state===f));
  const manager=managers.includes(state.user.role);
  for(const t of tasks){
   const c=el('article',undefined,'panel qual-card'),tags=el('div',undefined,'service-tags');tags.append(el('span',workLabels[t.state],t.state==='CANCELLED'?'tag warn':'tag'));if(t.overdue)tags.append(el('span','Overdue','tag warn'));
@@ -270,7 +275,7 @@ function logInteraction(a){
  openForm('Record completed activity · '+a.name,[el('p','Log only what actually happened (fictional simulation for synthetic leads). Use redacted notes, no personal numbers, emails or patient data. This is not permission to contact. An opt-out immediately blocks the lead and cancels open work.'),field('channel','Channel','select',['RESEARCH','PHONE','EMAIL','MEETING','OTHER'].map(x=>[x,humanLabel(x)])),field('direction','Direction','select',['INTERNAL','INBOUND','OUTBOUND'].map(x=>[x,humanLabel(x)])),field('outcome','Result','select',['RESEARCH_UPDATE','CONNECTED','NO_RESPONSE','NEXT_STEP_REQUESTED','NOT_INTERESTED','OPT_OUT'].map(x=>[x,humanLabel(x)])),d,field('note','Redacted record','textarea'),field('attested','Declaration','select',[['no','Not confirmed'],['yes','I confirm this record is accurate and redacted']])],payload=>{if(payload.attested!=='yes')throw Error('Confirm the declaration.');return api('interaction',{...payload,lead:a.lead_id,attested:true})})
 }
 $('work-refresh').onclick=refresh;
-$('work-filter').onchange=renderWorkTasks;
+$('work-filter').onchange=renderWorkTasks;$('work-search').oninput=renderWorkTasks;
 $('work-show-all').onclick=()=>{workDate=null;renderWorkstation()};
 
 const emailStates={QUEUED:'Queued for local AI',RUNNING:'Generating',DRAFT:'Draft',SUBMITTED:'Awaiting approval',RETURNED:'Returned for revision',APPROVED:'Content approved',ERROR:'Generation error',CANCELLED:'Cancelled'};
@@ -299,8 +304,8 @@ function renderEmail(){
 }
 function renderEmailDrafts(){
  const e=state?.email,root=$('email-drafts');root.replaceChildren();if(!e)return;
- const campaign=$('email-campaign-filter').value,filter=$('email-state-filter').value;
- const ds=e.drafts.filter(d=>(campaign==='ALL'||d.campaign_id===campaign)&&(filter==='ALL'||d.state===filter));
+ const campaign=$('email-campaign-filter').value,filter=$('email-state-filter').value,term=($('email-search').value||'').trim().toLowerCase();
+ const ds=e.drafts.filter(d=>(campaign==='ALL'||d.campaign_id===campaign)&&(filter==='ALL'||d.state===filter)&&(!term||d.lead_name.toLowerCase().includes(term)||d.subject.toLowerCase().includes(term)||d.campaign_title.toLowerCase().includes(term)));
  for(const d of ds){
   const box=el('article',undefined,'panel qual-card email-card');const tags=el('div',undefined,'service-tags');
   tags.append(el('span',emailStates[d.state],d.state==='APPROVED'&&d.permission_current?'tag ready':['CANCELLED','ERROR'].includes(d.state)?'tag warn':'tag'),el('span',d.mode==='QWEN'?'Local Qwen':'Template','tag'));
@@ -365,7 +370,7 @@ $('email-new-draft').onclick=()=>{
  c.querySelector('select').onchange=update;update();
  openForm('Prepare internal email draft',[c,leads,field('mode','Draft preparation','select',[['TEMPLATE','Reusable template — immediate'],['QWEN','Local Qwen — queued for office worker']]),el('p','No contact addresses needed. For local AI, run the matching synthetic or live office worker mode. No delivery service exists.')],p=>api('email-draft',p))
 }
-$('email-refresh').onclick=refresh;$('email-campaign-filter').onchange=renderEmailDrafts;$('email-state-filter').onchange=renderEmailDrafts;
+$('email-refresh').onclick=refresh;$('email-campaign-filter').onchange=renderEmailDrafts;$('email-state-filter').onchange=renderEmailDrafts;$('email-search').oninput=renderEmailDrafts;
 
 const dealLabels={DISCOVERY:'Discovery',PROPOSAL:'Proposal',NEGOTIATION:'Negotiation',WON:'Won',LOST:'Lost',CANCELLED:'Cancelled'};
 const quoteLabels={DRAFT:'Draft',SUBMITTED:'Awaiting approval',APPROVED:'Approved',RETURNED:'Returned',SUPERSEDED:'Superseded',CANCELLED:'Cancelled',ACCEPTED:'Acceptance recorded'};
@@ -553,9 +558,10 @@ function commandBars(data,maximum){
 }
 function renderCommand(d){
  const root=$('command-content'),p=d.period,s=d.sales,r=d.research,c=d.campaigns,w=d.work,e=d.email,q=d.qualification,h=d.worker;
- const summary=el('div',undefined,'command-highlights');
- for(const [label,value,note] of [['Open quotation value',rupees(s.forecast_minor),s.valid_quotes+' valid approved quotes · current'],['Won contract value',rupees(p.won_minor),'Selected period · not payment received'],['Win rate',p.win_rate===null?'—':Math.round(p.win_rate*100)+'%',p.won+' won / '+p.lost+' lost deals · period'],['Actionable sales deals',s.open,s.pending+' pending handovers · current']]){
-  const card=el('article',undefined,'panel command-kpi');card.append(el('small',label),el('strong',value),el('p',note));summary.append(card);
+ const summary=el('div',undefined,'command-highlights'),prev=d.previous_period||{};
+ const deltaChip=(cur,old,fmt=v=>String(v))=>{if(old===undefined||old===null)return null;const diff=cur-old;const cls=diff>0?'delta-chip up':diff<0?'delta-chip down':'delta-chip';return el('span',(diff>0?'+':'')+fmt(diff)+' vs prior '+d.days+'d',cls)};
+ for(const [label,value,note,chip] of [['Open quotation value',rupees(s.forecast_minor),s.valid_quotes+' valid approved quotes · current',null],['Won contract value',rupees(p.won_minor),'Selected period · not payment received',deltaChip(p.won_minor,prev.won_minor,rupees)],['Win rate',p.win_rate===null?'—':Math.round(p.win_rate*100)+'%',p.won+' won / '+p.lost+' lost deals · period',deltaChip(p.won,prev.won,v=>v+' won')],['Actionable sales deals',s.open,s.pending+' pending handovers · current',deltaChip(p.accepted,prev.accepted,v=>v+' accepted')]]){
+  const card=el('article',undefined,'panel command-kpi');card.append(el('small',label),el('strong',value),el('p',note));if(chip)card.append(chip);summary.append(card);
  }
  root.append(summary);
  const grid=el('div',undefined,'command-split');

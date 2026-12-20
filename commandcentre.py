@@ -37,8 +37,11 @@ def snapshot(db, ws, source, days, now):
     today = datetime.fromtimestamp(now, w.IST).date()
     first_day = today - timedelta(days=days-1)
     start = int(datetime.combine(first_day, midnight.min, w.IST).timestamp())
+    prev_start = int(datetime.combine(first_day - timedelta(days=days), midnight.min, w.IST).timestamp())
     def in_period(t):
         return t is not None and start <= t <= now
+    def in_prev_period(t):
+        return t is not None and prev_start <= t < start
     def eligible(lid):
         return leads[lid]['permission'] != 'BLOCKED' and leads[lid]['stage'] != 'HANDOVER'
     def count(records, condition):
@@ -74,6 +77,8 @@ def snapshot(db, ws, source, days, now):
     lost = [d for d in deals.values() if d['stage']=='LOST']
     period_won = [d for d in won if in_period(d['closed_at'])]
     period_lost = [d for d in lost if in_period(d['closed_at'])]
+    prev_won = [d for d in won if in_prev_period(d['closed_at'])]
+    prev_lost = [d for d in lost if in_prev_period(d['closed_at'])]
     inputs = {r['lead_id']:r for r in scoped('research_input','lead_id,collected,attempts')}
     jobs = scoped('job','lead,kind,state,expires,result','lead')
     research_counts = Counter()
@@ -180,6 +185,7 @@ def snapshot(db, ws, source, days, now):
         'funnel':{'discovered':len(leads),'reviewed':len(latest),'handed_over':len({h['lead_id'] for h in handovers.values()}),
                   'accepted':len({handovers[d]['lead_id'] for d in deals}),'won':len({handovers[d['id']]['lead_id'] for d in won})},
         'period':{k:sum(in_period(t) for t in stamps) for k,stamps in milestones.items()}|{'won_minor':sum(d['closed_amount_minor'] for d in period_won),'win_rate':len(period_won)/(len(period_won)+len(period_lost)) if period_won or period_lost else None,'interactions':len(interactions),'tasks_approved':len(approved_task_ids),'qwen_drafted':len(qwen_drafted)},
+        'previous_period':{k:sum(in_prev_period(t) for t in stamps) for k,stamps in milestones.items()}|{'won_minor':sum(d['closed_amount_minor'] for d in prev_won),'lost':len(prev_lost),'won':len(prev_won)},
         'sales':{'open':len(opened),'forecast_minor':sum(forecast.values()),'valid_quotes':len(forecast),'won_minor':sum(d['closed_amount_minor'] for d in won),'won':len(won),'lost':len(lost),'cancelled':count(deals.values(),lambda d:d['stage']=='CANCELLED'),'pending':len(pending),'pending_close':len(pending_close),'quote_reviews':quote_reviews,'expired_quotes':expired_quotes,'stages':dict(Counter(d['stage'] for d in deals.values()))},
         'research':dict(research_counts),'campaigns':dict(campaign_states),'worker':worker,
         'qualification':dict(qualifications),'work':{'assigned':len(assignments),'overdue_assignments':overdue_assignments,'open_tasks':len(actionable_tasks),'overdue_tasks':len(overdue_tasks),'submitted':len(submitted_tasks)},

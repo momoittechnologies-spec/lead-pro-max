@@ -54,4 +54,8 @@
 .trend-svg{width:100%;height:auto;max-height:190px;display:block;margin:14px 0 8px}
 .word-hint{font-size:12px;color:#526879;margin-top:4px}.word-hint.warn{color:#9a4c08;font-weight:600}
 .print-banner{display:none}
+.password-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;margin-bottom:18px;border:1px solid #f0c27b;background:#fff8eb;border-radius:10px;color:#7a4400;font-size:13px;font-weight:600}
+.delta-chip{display:inline-block;font-size:11px;font-weight:700;border-radius:99px;padding:2px 8px;background:#eaf2ff;color:#2449b5;margin-top:2px;align-self:flex-start}
+.delta-chip.up{background:#d9f5ed;color:#087966}.delta-chip.down{background:#fee6e8;color:#ac243b}
+.email-filters input{width:min(100%,190px)}
 @media print{aside,header,#notice,#command,#overview,#research,#board,#qualification,#email,#workstation,#sales,#team,#activity,footer,#close-modal,#modal-back,#save-action,.dossier-actions{display:none!important}dialog#modal{position:static;border:0;box-shadow:none;width:100%;max-height:none;padding:0;display:block!important}.print-banner{display:block;font-weight:700;border-bottom:2px solid #152243;padding-bottom:8px;margin-bottom:14px}}
