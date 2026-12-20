@@ -32,3 +32,21 @@
 @media(max-width:1100px){.sales-board{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){.sales-summary-grid,.sales-board{grid-template-columns:1fr}}
 .sales-loss{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:15px}.sales-loss>small{flex-basis:100%}
+
+/* CEO command centre — native accessible progress bars, responsive cards. */
+.command-hero{display:flex;justify-content:space-between;gap:24px;align-items:center;padding:26px;border-radius:18px;background:linear-gradient(120deg,#102c55,#075e72);color:#fff;margin-bottom:16px}
+.command-hero h2{font-size:clamp(1.5rem,2.5vw,2.2rem);margin:8px 0}.command-hero p{color:#d7eaff}.command-hero .eyebrow{color:#83e7d9}
+.command-controls{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}.command-controls label{color:#e9f6ff;font-size:.78rem}.command-controls select,.command-controls button{background:#fff;color:#17314d;min-width:110px}
+#command-status{font-size:.87rem;color:#526879;margin:12px 0}
+.command-highlights{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.command-kpi{border-top:3px solid #0fb5a2;display:flex;flex-direction:column;gap:7px;min-width:0}
+.command-kpi strong{font-size:clamp(1.1rem,2vw,1.85rem);overflow-wrap:anywhere;color:#17385d}.command-kpi p,.command-muted{font-size:.84rem;color:#5c7083;line-height:1.5}
+.command-split,.command-departments{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:16px}
+.command-panel{min-width:0;margin-bottom:0}.command-panel h2{margin:0 0 8px}.command-panel h3{margin:20px 0 10px}.command-panel>button{margin-top:13px}
+.command-bars{display:grid;gap:10px;margin:16px 0}.command-bar-label{display:flex;justify-content:space-between;gap:10px;font-size:.85rem}.command-bar progress{width:100%;height:10px;accent-color:#0aa59d;display:block;margin-top:5px}
+.command-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:8px;margin-top:12px}.command-stat{padding:11px;border:1px solid #e2e8f0;border-radius:10px;background:#f7fafc;min-width:0;display:flex;flex-direction:column;gap:4px}.command-stat strong{font-size:1.1rem;color:#1b3957;overflow-wrap:anywhere}.command-stat small{font-size:.74rem;color:#526879}
+.command-alerts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:14px 0}.command-alert{display:flex;align-items:center;gap:10px;border:1px solid #e2e8f0;padding:11px;border-radius:12px}.command-alert>div{flex:1;min-width:0}.command-alert p{margin:4px 0}.command-alert-count{font-size:1.12rem;font-weight:bold;color:#9a4c08;background:#fff3de;border-radius:9px;padding:8px}.command-alert button{white-space:nowrap}
+.command-people{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}.command-person{border:1px solid #e2e8f0;border-radius:12px;padding:13px}.command-person h3{margin:0;overflow-wrap:anywhere}
+#command-content>.command-panel{margin-bottom:16px}
+@media(max-width:1100px){.command-highlights{grid-template-columns:repeat(2,minmax(0,1fr))}.command-hero{align-items:flex-start;flex-direction:column}.command-alerts{grid-template-columns:1fr}}
+@media(max-width:720px){.command-split,.command-departments{grid-template-columns:1fr}.command-hero{padding:18px}.command-controls label{flex:1}.command-highlights{gap:8px}.command-kpi{padding:12px}.command-alert{flex-wrap:wrap}}

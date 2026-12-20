@@ -1,6 +1,6 @@
 # LEAD PRO MAX · MOMO IT TECHNOLOGIES
 
-Phase 7 local sales closing, email intelligence, marketing workstation, qualification and research pilot. No paid API or package installation needed. The office portal remains a localhost development environment, not a production service.
+Phase 8 CEO command centre, local sales closing, email intelligence, marketing workstation, qualification and research pilot. No paid API or package installation needed. The office portal remains a localhost development environment, not a production service.
 
 ## Start on Windows
 
@@ -8,7 +8,7 @@ Download the repository ZIP (Code → Download ZIP) or update your local checkou
 
 ## Explore the sales office
 
-- CEO: overview, card pipeline, workforce, activity history, research campaigns.
+- CEO: executive command centre, overview, card pipeline, workforce, activity history and research campaigns.
 - Create an executive from Workforce, then assign a research card with a due date and reason.
 - Sign in as the executive to view only assigned leads, inspect their dossiers and record research notes.
 - HR manages workforce without lead access. Marketing heads and supervisors assign leads and initiate research campaigns. The CEO and marketing head can edit the company profile.
@@ -80,6 +80,20 @@ Use the fictional seeded records. Do not enter actual personal contacts, sensiti
 7. Returning a handover, deactivating its closer or recording opt-out cancels unfinished deal work, pending closure and quote/meeting plans. Won/lost outcomes remain historical and cannot be reopened through this pilot. The organisation-level opt-out remains sticky, including after closure. Sales closers get only their current accepted deals; managers retain all scoped history. HR and marketing executives do not receive commercial records. Commercial detail is not copied into the general activity log.
 
 Phase 7 deliberately has no automatic customer calls, emails, meeting invites, proposal dispatch, e-signatures, invoices, accounting or payment processing. The current one-terminal-outcome-per-lead model does not yet support repeat purchases or reopening a lost deal; that requires a later account/opportunity history design. Commercial records are operator-attested and must be verified before real use.
+
+## Phase 8 · CEO Executive Command Centre
+
+The CEO now lands on the executive dashboard after signing in. Choose **Organisation records** (default, excludes fictional records) or **Fictional simulation**, and a 7, 30 or 90 day activity window. Press Refresh to read a new workspace snapshot.
+
+- **Commercial indicators:** open quotation value is the sum of valid approved quotations on actionable accepted deals, excluding pending lost closures. Won contract value and win rate use reviewed deal outcomes in the selected period. Won contract value is not cash received, and no win rate is calculated without closed won/lost deals.
+- **Funnel:** all-time distinct recorded leads, human-reviewed leads, approved handovers, accepted sales deals and won leads. These are historical milestones, not current stages. Repeated reviews and handovers do not multiply a lead. Seed records without timestamps contribute to the fictional all-time funnel but not to the activity trend.
+- **Activity trend:** switch between discovery, first review, first acceptance, won and lost. Periods start at midnight IST and include today up to the current snapshot. Seven-day views use daily bins; longer periods use up to seven days per bin.
+- **Management action queue:** overdue assignments/tasks/meetings, stale work leases, research or generation exceptions, review and approval queues, expired quotes and worker availability/mode issues are derived from recorded states. Counts can overlap; this is not automated root-cause diagnosis.
+- **Departments:** discovery, Qwen and simulated analysis, qualification gates, human marketing workload, email draft status and sales stages. Seed-only research jobs lacking input are not counted as actionable queued AI work. Email delivery stays disabled.
+- **Workforce:** workspace-wide active role counts; drill into marketing executive and sales closer activity cards. Workload/financial counts are filtered by source and period where indicated. Counts are descriptive, not staff ratings or commission calculations.
+- **Worker status:** current workspace heartbeat, reported mode and state, 09:00–17:00 IST schedule, source/Qwen compatibility. A heartbeat older than 180 seconds is stale. Telemetry does not prove that Ollama or the GPU is healthy. The portal cannot process AI work when its office worker is unavailable.
+
+Click a department/action link to investigate the underlying workflow. The sales link sets the selected source; other departments retain their own source visibility and can include both sources. The executive analytics endpoint is read-only and requires an authenticated CEO session. All queries are workspace-scoped and omit raw lead evidence, notes, contact details and email bodies. Reporting reads the current local database; no cloud sync/export, automatic actions, external analytics, model calls or paid services are added. The dashboard uses responsive cards and native progress charts rather than spreadsheets.
 
 ## Developer checks
 

@@ -7,6 +7,8 @@ import qualification
 import workstation
 import emaildesk
 import salesdesk
+import commandcentre
+from urllib.parse import urlsplit, parse_qs
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -69,9 +71,23 @@ class Handler(BaseHTTPRequestHandler):
         files={'/':('index.html','text/html; charset=utf-8'),'/logo.png':('logo.png','image/png'),'/app.js':('app.js','text/javascript; charset=utf-8'),'/style.css':('style.css','text/css; charset=utf-8')}
         if self.path in files:
             name,mime=files[self.path]; return self.respond(200,(ROOT/name).read_bytes(),mime)
-        if self.path!='/api/office': return self.respond(404,{'error':'Not found'})
+        try: path=urlsplit(self.path)
+        except ValueError: return self.respond(400,{'error':'Invalid request path'})
+        if self.path!='/api/office' and path.path!='/api/command-centre': return self.respond(404,{'error':'Not found'})
         db=self.server.db; user=identity.authenticate(db,self.token())
         if not user: return self.respond(401,{'error':'Sign in required'})
+        if path.path=='/api/command-centre':
+            if user['role']!='CEO': return self.respond(403,{'error':'Forbidden'})
+            try:
+                params=parse_qs(path.query,keep_blank_values=True,strict_parsing=True,max_num_fields=2)
+                if set(params)-{'source','days'} or any(len(v)!=1 for v in params.values()):
+                    raise ValueError()
+                days=params.get('days',['30'])[0]
+                if days not in ('7','30','90'): raise ValueError()
+                report=commandcentre.view(db,user,params.get('source',['ORG'])[0],int(days))
+            except ValueError:
+                return self.respond(400,{'error':'Invalid reporting filters'})
+            return self.respond(200,report)
         leads=identity.board(db,user)
         ids={r['id'] for r in leads}
         activity=[] if user['role']=='HR' else [dict(r) for r in db.execute('''SELECT a.lead_id,a.event,a.detail,a.created,m.name actor FROM activity a

@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const el=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n};
-let state=null,view='overview',submitAction=null,workDate=null;
+let state=null,view='overview',submitAction=null,workDate=null,commandRequest=0;
 const roles={CEO:'CEO',HR:'Human resources',HEAD:'Marketing head',SUPERVISOR:'Supervisor',EXECUTIVE:'Marketing executive',SALES:'Sales closer'};
 const managers=['CEO','HEAD','SUPERVISOR'];
 async function api(path,body){
@@ -9,19 +9,19 @@ async function api(path,body){
  const r=await fetch('/api/'+path,opt);const data=await r.json();if(!r.ok){const e=new Error(data.error||'Request failed');e.status=r.status;throw e}return data;
 }
 function signIn(){
- state=null;submitAction=null;view='overview';workDate=null;
+ state=null;submitAction=null;view='overview';workDate=null;commandRequest++;$('command-content').replaceChildren();$('command-status').textContent='';$('command-source').value='ORG';$('command-days').value='30';
  if($('modal').open)$('modal').close();
  for(const id of ['metrics','recent','history','columns','members','services','campaigns','qual-summary','rubric-weights','qual-cards','fields','work-metrics','work-calendar','work-assignments','work-tasks','work-team','work-interactions','email-metrics','email-campaigns','email-drafts','email-reply-stats','sales-metrics','sales-incoming','sales-board','sales-meetings','sales-team'])$(id).replaceChildren();
  for(const id of ['who','welcome','notice','company-name','ideal-client','worker-detail','worker-sidebar','rubric-version','rubric-threshold','modal-title','form-error','work-date-filter'])$(id).textContent='';
  $('search').value='';$('qual-filter').value='ALL';$('work-filter').value='ALL';$('email-state-filter').value='ALL';$('sales-source-filter').value='ALL';$('sales-stage-filter').value='ALL';$('email-campaign-filter').replaceChildren(new Option('All campaigns','ALL'));$('office').hidden=true;$('login').hidden=false;$('login-form').reset()
 }
-async function refresh(){try{state=await api('office');$('office').hidden=false;$('login').hidden=true;render()}catch(e){if(e.status===401)signIn();else $('notice').textContent=e.message}}
+async function refresh(){try{const first=!state;state=await api('office');if(first&&state.user.role==='CEO')view='command';$('office').hidden=false;$('login').hidden=true;render()}catch(e){if(e.status===401)signIn();else $('notice').textContent=e.message}}
 $('login-form').addEventListener('submit',async e=>{e.preventDefault();$('login-error').textContent='';try{await api('login',Object.fromEntries(new FormData(e.target)));e.target.reset();await refresh()}catch(err){$('login-error').textContent=err.message}});
 $('logout').onclick=async()=>{try{await api('logout',{});signIn()}catch(e){$('notice').textContent=e.message}};
-function setView(v){view=v;for(const id of ['overview','research','board','qualification','workstation','email','sales','team','activity'])$(id).hidden=id!==v;const titles={overview:'Overview',research:'AI Research Department',board:'Lead intelligence',qualification:'Qualification centre',workstation:'Daily workstation',email:'Email intelligence',sales:'Sales closing',team:'Workforce',activity:'Activity log'};$('title').textContent=titles[v];document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===v))}
+function setView(v){if(v==='command'&&state?.user.role!=='CEO')v='overview';view=v;for(const id of ['command','overview','research','board','qualification','workstation','email','sales','team','activity'])$(id).hidden=id!==v;const titles={command:'CEO Command Centre',overview:'Overview',research:'AI Research Department',board:'Lead intelligence',qualification:'Qualification centre',workstation:'Daily workstation',email:'Email intelligence',sales:'Sales closing',team:'Workforce',activity:'Activity log'};$('title').textContent=titles[v];document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===v));if(v==='command')loadCommand();else commandRequest++}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>setView(b.dataset.view));
-function render(){const {user,leads,team,activity}=state;const hr=user.role==='HR';const canTeam=managers.includes(user.role)||hr;for(const b of document.querySelectorAll('nav button'))b.hidden=(hr&&['board','activity','qualification'].includes(b.dataset.view))||(!canTeam&&b.dataset.view==='team')||(!state.research&&b.dataset.view==='research')||(!state.workstation&&b.dataset.view==='workstation')||(!state.email&&b.dataset.view==='email')||(!state.sales&&b.dataset.view==='sales');
- if(hr&&['board','activity','qualification'].includes(view)||!canTeam&&view==='team'||!state.research&&view==='research'||!state.workstation&&view==='workstation'||!state.email&&view==='email'||!state.sales&&view==='sales')view='overview';
+function render(){const {user,leads,team,activity}=state;const hr=user.role==='HR';const canTeam=managers.includes(user.role)||hr;for(const b of document.querySelectorAll('nav button'))b.hidden=(b.dataset.view==='command'&&user.role!=='CEO')||(hr&&['board','activity','qualification'].includes(b.dataset.view))||(!canTeam&&b.dataset.view==='team')||(!state.research&&b.dataset.view==='research')||(!state.workstation&&b.dataset.view==='workstation')||(!state.email&&b.dataset.view==='email')||(!state.sales&&b.dataset.view==='sales');
+ if(view==='command'&&user.role!=='CEO'||hr&&['board','activity','qualification'].includes(view)||!canTeam&&view==='team'||!state.research&&view==='research'||!state.workstation&&view==='workstation'||!state.email&&view==='email'||!state.sales&&view==='sales')view='overview';
  $('who').textContent=user.name+' · '+roles[user.role];$('welcome').textContent='Welcome, '+user.name.split(' · ')[0];
  const metrics=hr?[['Team members',team.length],['Active members',team.filter(x=>x.active).length]]:[['Organisations',leads.length],['Research queued',leads.filter(x=>x.permission!=='BLOCKED'&&state.reports?.[x.id]?.state==='QUEUED').length],['Assigned',leads.filter(x=>x.member_id).length],['Ready for handover',leads.filter(x=>state.qualification?.items[x.id]?.status==='READY_FOR_HANDOVER').length],['Sales handovers',leads.filter(x=>x.stage==='HANDOVER').length]];
  $('metrics').replaceChildren(...metrics.map(([name,n])=>{const c=el('div',undefined,'metric');c.append(el('small',name),el('strong',n));return c}));
@@ -504,4 +504,75 @@ function salesReviewClose(d,r,action){
 }
 $('sales-refresh').onclick=refresh;$('sales-source-filter').onchange=renderSales;$('sales-stage-filter').onchange=renderSalesBoard;
 
+
+// CEO analytics are fetched separately and never delivered to other roles.
+async function loadCommand(){
+ if(state?.user.role!=='CEO'||view!=='command')return;
+ const serial=++commandRequest,csrf=state.user.csrf,source=$('command-source').value,days=$('command-days').value;
+ const current=()=>serial===commandRequest&&view==='command'&&state?.user.role==='CEO'&&state.user.csrf===csrf;
+ $('command-content').replaceChildren();$('command-status').textContent='Loading executive snapshot…';
+ try{
+  const d=await api('command-centre?source='+encodeURIComponent(source)+'&days='+encodeURIComponent(days));
+  if(!current())return;
+  $('command-status').textContent=(source==='SYNTHETIC'?'FICTIONAL SIMULATION — not company performance':'Organisation records — excludes fictional leads')+' · Updated '+istStamp(d.as_of);
+  renderCommand(d);
+ }catch(e){if(current()){if(e.status===401)signIn();else $('command-status').textContent='Unable to load snapshot: '+e.message}}
+}
+function commandPanel(title,subtitle){
+ const p=el('article',undefined,'panel command-panel');p.append(el('h2',title));if(subtitle)p.append(el('p',subtitle,'command-muted'));return p;
+}
+function commandStats(items){
+ const grid=el('div',undefined,'command-stats');for(const [label,value,detail] of items){const c=el('div',undefined,'command-stat');c.append(el('small',label),el('strong',value));if(detail)c.append(el('small',detail));grid.append(c)}return grid;
+}
+function commandLink(d,target,filter){
+ if(target==='sales'){$('sales-source-filter').value=d.source;$('sales-stage-filter').value='ALL';renderSales()}
+ if(target==='qualification'){$('qual-filter').value=filter||'ALL';renderQualCards()}
+ if(target==='workstation'){workDate=null;$('work-filter').value=filter||'ALL';renderWorkstation()}
+ if(target==='email'){$('email-state-filter').value=filter||'ALL';$('email-campaign-filter').value='ALL';renderEmail()}
+ setView(target);
+}
+function commandBars(data,maximum){
+ const list=el('div',undefined,'command-bars');
+ for(const [label,n] of data){const row=el('div',undefined,'command-bar');const title=el('div',undefined,'command-bar-label');title.append(el('span',label),el('strong',n));const bar=el('progress');bar.max=Math.max(1,maximum);bar.value=n;bar.setAttribute('aria-label',label+': '+n);row.append(title,bar);list.append(row)}return list;
+}
+function renderCommand(d){
+ const root=$('command-content'),p=d.period,s=d.sales,r=d.research,c=d.campaigns,w=d.work,e=d.email,q=d.qualification,h=d.worker;
+ const summary=el('div',undefined,'command-highlights');
+ for(const [label,value,note] of [['Open quotation value',rupees(s.forecast_minor),s.valid_quotes+' valid approved quotes · current'],['Won contract value',rupees(p.won_minor),'Selected period · not payment received'],['Win rate',p.win_rate===null?'—':Math.round(p.win_rate*100)+'%',p.won+' won / '+p.lost+' lost deals · period'],['Actionable sales deals',s.open,s.pending+' pending handovers · current']]){
+  const card=el('article',undefined,'panel command-kpi');card.append(el('small',label),el('strong',value),el('p',note));summary.append(card);
+ }
+ root.append(summary);
+ const grid=el('div',undefined,'command-split');
+ const funnel=commandPanel('Lead-to-sales funnel','All-time distinct lead records that reached each milestone. Includes undated seed records only in simulation.');
+ const milestones=[['Recorded leads',d.funnel.discovered],['Human reviewed',d.funnel.reviewed],['Handover approved',d.funnel.handed_over],['Sales accepted',d.funnel.accepted],['Won',d.funnel.won]];
+ funnel.append(commandBars(milestones,d.funnel.discovered));
+ funnel.append(el('p',d.funnel.discovered?Math.round(100*d.funnel.won/d.funnel.discovered)+'% of recorded leads have a won deal. Historical milestones are not current stages.':'No lead records in this source yet.','command-muted'));
+ const trend=commandPanel('Activity over time',d.from+' – '+d.to+' IST · first milestones or recorded deal closures');
+ const selector=el('select');selector.setAttribute('aria-label','Activity series');for(const [k,v] of [['discovered','Discovered'],['reviewed','First human review'],['accepted','First sales acceptance'],['won','Won deals'],['lost','Lost deals']])selector.append(new Option(v,k));
+ const chart=el('div');const show=()=>{const k=selector.value;chart.replaceChildren(commandBars(d.trend.map(t=>[t.from.slice(5)+(t.from===t.to?'':' to '+t.to.slice(5)),t[k]]),Math.max(1,...d.trend.map(t=>t[k]))));};selector.onchange=show;trend.append(selector,chart);show();
+ grid.append(funnel,trend);root.append(grid);
+ const action=commandPanel('Management action queue','Current record-based exceptions and approvals. Counts may overlap.');
+ const alerts=el('div',undefined,'command-alerts');
+ if(!d.alerts.length)alerts.append(el('p','No flagged queues in this snapshot.','empty'));
+ for(const a of d.alerts){const row=el('div',undefined,'command-alert');const info=el('div');info.append(el('strong',a.title),el('p',a.detail,'command-muted'));row.append(el('span',a.count,'command-alert-count'),info,button('Review →',()=>commandLink(d,a.department,a.filter)));alerts.append(row)}
+ action.append(alerts,el('small','Review links open department filters; non-sales views may include both sources.'));root.append(action);
+ const departments=el('div',undefined,'command-departments');
+ function dept(title,target,items,sub){const t=commandPanel(title,sub);t.append(commandStats(items),button('Open department →',()=>commandLink(d,target)));departments.append(t)}
+ dept('AI research','research',[['Discovery queued',c.QUEUED||0],['Analysis queued',r.queued||0],['Analysis running',r.running||0],['Qwen reports',r.qwen||0],['Simulated reports',r.simulated||0],['No research input',r.without_input||0]],'Current queue and stored analysis results. Seed-only jobs are not actionable.');
+ dept('Qualification','qualification',[['Ready for handover',q.READY_FOR_HANDOVER||0],['Confirmed requirement',q.CONFIRMED_REQUIREMENT||0],['Observed gap',q.OBSERVED_GAP||0],['Not reviewed',q.NOT_REVIEWED||0],['Review required',q.REVIEW_REQUIRED||0],['Do not contact',q.DO_NOT_CONTACT||0]],'Current evidence status; no inferred buying intent.');
+ dept('Marketing operations','workstation',[['Assigned leads',w.assigned],['Open tasks',w.open_tasks],['Overdue tasks',w.overdue_tasks],['Task approvals due',w.submitted],['Approved tasks',p.tasks_approved,'Period'],['Recorded interactions',p.interactions,'Period']], 'Human activity and supervision.');
+ dept('Email intelligence','email',[['AI generated drafts',p.qwen_drafted,'Period'],['Queued',e.QUEUED||0],['Drafts',e.DRAFT||0],['Awaiting approval',e.SUBMITTED||0],['Content approved',e.APPROVED||0],['Delivery','Disabled']], 'Draft preparation only; no messages sent.');
+ const pipeline=commandPanel('Sales closing','Current deal records, including historical closures.');pipeline.append(commandBars(['DISCOVERY','PROPOSAL','NEGOTIATION','WON','LOST','CANCELLED'].map(k=>[humanLabel(k),s.stages[k]||0]),Math.max(1,...Object.values(s.stages))),commandStats([['Won contract value',rupees(s.won_minor),'All-time · not cash'],['Pending close',s.pending_close]]),button('Open sales →',()=>commandLink(d,'sales')));departments.append(pipeline);
+ const worker=commandPanel('Office compute','Workspace-wide local worker telemetry · 09:00–17:00 IST.');
+ worker.append(el('span',humanLabel(h.status),'tag '+(h.status==='RECENT_HEARTBEAT'?'':'warn')),commandStats([['Mode',h.mode||'Unknown'],['Last reported state',h.state?humanLabel(h.state):'Unknown'],['Office schedule',h.office_hours?'Within hours':'Outside hours'],['Source match',h.source_compatible?'Yes':'No'],['Qwen mode match',h.qwen_compatible?'Yes':'No']]),el('p',h.updated===null?'No heartbeat recorded.': 'Last heartbeat: '+istStamp(h.updated)),el('small','Heartbeat older than 180 seconds is stale. This is not proof of GPU/model connectivity.'),button('Open research →',()=>commandLink(d,'research')));departments.append(worker);root.append(departments);
+ const workforce=commandPanel('Human workforce','Active and inactive employees; headcount is workspace-wide, workload is for the selected source.');
+ workforce.append(commandStats([['Active members',d.headcount.active],['Total members',d.headcount.total],...Object.entries(d.headcount.active_roles).map(([k,n])=>[roles[k],n])]),button('Manage workforce →',()=>commandLink(d,'team')));
+ for(const [role,title] of [['EXECUTIVE','Marketing executives'],['SALES','Sales closers']]){
+  workforce.append(el('h3',title));const cards=el('div',undefined,'command-people');const people=d.team.filter(m=>m.role===role);
+  if(!people.length)cards.append(el('p','No members in this role yet.','empty'));
+  for(const m of people){const card=el('article',undefined,'command-person');const head=el('div',undefined,'section-head');head.append(el('h3',m.name),el('span',m.active?'Active':'Inactive','tag'));card.append(head,commandStats(role==='EXECUTIVE'?[['Assigned',m.assigned],['Open tasks',m.open_tasks],['Overdue',m.overdue_tasks],['Review due',m.submitted_tasks],['Approved tasks',m.tasks_approved,'Period'],['Interactions',m.interactions,'Period']]:[['Pending handovers',m.pending_handover],['Open deals',m.open_deals],['Approved quote value',rupees(m.forecast_minor)],['Won / lost',m.won+' / '+m.lost,'Period'],['Won contract value',rupees(m.won_minor),'Period']]));cards.append(card)}workforce.append(cards);
+ }
+ root.append(workforce);
+}
+$('command-source').onchange=loadCommand;$('command-days').onchange=loadCommand;$('command-refresh').onclick=refresh;
 refresh();

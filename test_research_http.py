@@ -38,6 +38,24 @@ class ResearchHTTP(unittest.TestCase):
         status,_,data=self.req('/api/office',cookie=cookie)
         self.assertEqual(status,200)
         return cookie,json.loads(data)['user']['csrf'],json.loads(data)
+    def test_command_centre_http_access_and_filters(self):
+        endpoint='/api/command-centre'
+        self.assertEqual(self.req(endpoint)[0],401)
+        cookie,csrf,_=self.login('ceo')
+        status,headers,raw=self.req(endpoint,cookie=cookie)
+        self.assertEqual(status,200)
+        self.assertEqual(headers['Cache-Control'],'no-store')
+        self.assertEqual(json.loads(raw)['funnel']['discovered'],0)
+        status,_,raw=self.req(endpoint+'?source=SYNTHETIC&days=7',cookie=cookie)
+        self.assertEqual(status,200)
+        self.assertEqual(json.loads(raw)['funnel']['discovered'],3)
+        for suffix in ('?source=ALL','?days=14','?days=7&days=30','?unknown=1','?source=','?days'):
+            self.assertEqual(self.req(endpoint+suffix,cookie=cookie)[0],400)
+        self.assertEqual(self.req(endpoint,{},cookie,csrf)[0],404)
+        for role in ('hr1','exec1','sales1'):
+            cookie,_,_=self.login(role)
+            self.assertEqual(self.req(endpoint,cookie=cookie)[0],403)
+
     def test_portal_research_workflow(self):
         self.assertEqual(self.req('/api/office')[0],401)
         c,csrf,office=self.login('ceo')
