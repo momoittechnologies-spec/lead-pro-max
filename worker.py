@@ -92,6 +92,34 @@ def diagnose(check_live=False):
         print(f'[{mark}] {name}: {detail}', flush=True)
     return 0 if ok else 1
 
+def smoke_ai():
+    """Read-only fictional smoke test against local loopback Ollama qwen3:4b (no DB writes)."""
+    ok=True
+    profile={'company':'MOMO IT TECHNOLOGIES','services':research.DEFAULT_SERVICES,
+             'ideal_client':'Hospitals in Andhra Pradesh seeking workflow automation or ERP.'}
+    job={'profile':json.dumps(profile),
+         'evidence':'Fictional Cedar Example Hospital in Vijayawada. Public summary states reception currently handles outpatient appointment requests manually.'}
+    print('=== Smoke test 1: research.analyse(local-ai) ===',flush=True)
+    t0=time.monotonic()
+    try:
+        res=research.analyse(job,'local-ai')
+        print(f"[OK] {time.monotonic()-t0:.2f}s | service={res['service_hypothesis']} | low_info={res['low_info_quote']} | quote={res['evidence_quote']!r}",flush=True)
+    except Exception as exc:
+        ok=False
+        print(f"[FAIL] {time.monotonic()-t0:.2f}s | code={error_code(exc)} | {type(exc).__name__}: {exc}",flush=True)
+    print('=== Smoke test 2: emaildesk.generate(local-ai) ===',flush=True)
+    draft_job={'company':'MOMO IT TECHNOLOGIES','service':'ERP and CRM','template':'INTRO',
+               'name':'Cedar Example Hospital','context':'Hospitals'}
+    t1=time.monotonic()
+    try:
+        sub,body=emaildesk.generate(draft_job)
+        words=len(body.split())
+        print(f"[OK] {time.monotonic()-t1:.2f}s | words={words} | subject={sub!r}\n{body}",flush=True)
+    except Exception as exc:
+        ok=False
+        print(f"[FAIL] {time.monotonic()-t1:.2f}s | code={error_code(exc)} | {type(exc).__name__}: {exc}",flush=True)
+    return 0 if ok else 1
+
 _QUEUE_ORDER = ('email', 'research', 'campaign')
 _last_kind = {}
 
@@ -149,9 +177,12 @@ def main():
     parser.add_argument('--after-hours-demo',action='store_true',help='Allow synthetic processing outside office hours')
     parser.add_argument('--diagnose',action='store_true',help='Run read-only environment & Ollama preflight checks')
     parser.add_argument('--check-live',action='store_true',help='With --diagnose, also verify Wikidata SPARQL connectivity')
+    parser.add_argument('--smoke-ai',action='store_true',help='Run read-only fictional smoke tests against local Ollama qwen3:4b')
     args=parser.parse_args()
     if args.diagnose:
         raise SystemExit(diagnose(check_live=args.check_live))
+    if args.smoke_ai:
+        raise SystemExit(smoke_ai())
     if args.mode=='live' and args.after_hours_demo: parser.error('Live mode must follow office hours')
     path=ROOT/'.data'/'demo.sqlite'
     if not path.exists(): parser.error('Start the office portal first.')

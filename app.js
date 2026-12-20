@@ -78,8 +78,10 @@ $('edit-profile').onclick=()=>{
 };
 $('new-campaign').onclick=()=>{
  const limit=field('limit_count','Maximum results (1–20)','number');const n=limit.querySelector('input');n.min=1;n.max=20;n.value=10;
- const items=[field('title','Campaign name'),field('sector','Industry','select',state.research.sectors.map(s=>[s.id,s.name])),field('source','Discovery source','select',[['DEMO','Synthetic sandbox'],['WIKIDATA','Wikidata public organisation records']]),limit,field('approve_public_source','Allow public Wikidata discovery?','select',[['no','No — synthetic only'],['yes','Yes — allow organisation-level public discovery']])];
- openForm('New discovery campaign',items,d=>{if(d.source==='WIKIDATA'&&d.approve_public_source!=='yes')throw Error('Confirm public-source discovery or choose Synthetic.');return api('campaign',{...d,limit_count:Number(d.limit_count),approve_public_source:d.approve_public_source==='yes'})})
+ const offset=field('query_offset','Wikidata page offset (0–500)','number');const off=offset.querySelector('input');off.min=0;off.max=500;off.value=0;
+ const regions=(state.research.regions||['Andhra Pradesh']).map(r=>[r,r]);
+ const items=[field('title','Campaign name'),field('sector','Industry','select',state.research.sectors.map(s=>[s.id,s.name])),field('region','Region','select',regions),field('source','Discovery source','select',[['DEMO','Synthetic sandbox'],['WIKIDATA','Wikidata public organisation records']]),limit,offset,field('include_subclasses','Wikidata subclass match','select',[['no','Exact class match (faster)'],['yes','Include subclasses (wider coverage)']]),field('approve_public_source','Allow public Wikidata discovery?','select',[['no','No — synthetic only'],['yes','Yes — allow organisation-level public discovery']])];
+ openForm('New discovery campaign',items,d=>{if(d.source==='WIKIDATA'&&d.approve_public_source!=='yes')throw Error('Confirm public-source discovery or choose Synthetic.');return api('campaign',{...d,limit_count:Number(d.limit_count),query_offset:Number(d.query_offset||0),include_subclasses:d.include_subclasses==='yes',approve_public_source:d.approve_public_source==='yes'})})
 };
 function dossier(l){
  submitAction=null;const d=state.reports[l.id],r=d.report, nodes=[];

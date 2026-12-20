@@ -23,6 +23,8 @@ def ensure_columns(db):
         ('member','must_change_password','INTEGER NOT NULL DEFAULT 0 CHECK(must_change_password IN (0,1))'),
         ('session','last_seen','INTEGER'),
         ('lead','created_at','INTEGER'),
+        ('campaign','query_offset','INTEGER NOT NULL DEFAULT 0 CHECK(query_offset BETWEEN 0 AND 500)'),
+        ('campaign','include_subclasses','INTEGER NOT NULL DEFAULT 0 CHECK(include_subclasses IN (0,1))'),
     ]
     for table,col,definition in migrations:
         cols={r[1] for r in db.execute(f'PRAGMA table_info({table})')}
@@ -257,7 +259,10 @@ class Handler(BaseHTTPRequestHandler):
                     research.save_profile(db,user,data['company'],data['services'],data['ideal_client'])
                 elif self.path=='/api/campaign':
                     if data.get('source')=='WIKIDATA' and data.get('approve_public_source') is not True: raise PermissionError()
-                    research.create_campaign(db,user,data['title'],data['sector'],data['source'],data['limit_count'])
+                    research.create_campaign(db,user,data['title'],data['sector'],data['source'],data['limit_count'],
+                        region=data.get('region',research.REGION),
+                        query_offset=data.get('query_offset',0),
+                        include_subclasses=bool(data.get('include_subclasses',False)))
                 elif self.path=='/api/research-retry':
                     research.retry_research(db,user,data['lead'])
                 elif self.path=='/api/manual-lead':
