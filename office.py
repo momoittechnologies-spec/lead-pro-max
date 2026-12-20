@@ -3,6 +3,7 @@ import json, sqlite3, time, uuid, getpass, hmac
 from http.cookies import SimpleCookie
 import identity
 import research
+import qualification
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -72,7 +73,7 @@ class Handler(BaseHTTPRequestHandler):
         ids={r['id'] for r in leads}
         activity=[] if user['role']=='HR' else [dict(r) for r in db.execute('''SELECT a.lead_id,a.event,a.detail,a.created,m.name actor FROM activity a
            JOIN member m ON m.workspace=a.workspace AND m.id=a.actor WHERE a.workspace=? ORDER BY a.id DESC LIMIT 100''',(user['workspace'],)) if r['lead_id'] in ids or (r['lead_id'] is None and user['role']=='CEO')]
-        return self.respond(200,{'user':dict(user),'leads':leads,'team':identity.team(db,user),'activity':activity,'research':research.campaign_view(db,user),'reports':research.reports(db,user,leads)})
+        return self.respond(200,{'user':dict(user),'leads':leads,'team':identity.team(db,user),'activity':activity,'research':research.campaign_view(db,user),'reports':research.reports(db,user,leads),'qualification':qualification.view(db,user,leads)})
 
     def do_POST(self):
         if not self.guard(True): return self.respond(403,{'error':'Forbidden'})
@@ -111,6 +112,16 @@ class Handler(BaseHTTPRequestHandler):
                 research.create_campaign(db,user,data['title'],data['sector'],data['source'],data['limit_count'])
             elif self.path=='/api/research-retry':
                 research.retry_research(db,user,data['lead'])
+            elif self.path=='/api/qualification-policy':
+                qualification.save_policy(db,user,data['weights'],data['threshold'])
+            elif self.path=='/api/evidence':
+                qualification.add_evidence(db,user,data['lead'],data['signal'],data['origin'],data['source_ref'],data['excerpt'],data['attested'])
+            elif self.path=='/api/qualify':
+                qualification.review_lead(db,user,data['lead'],data['references'],data['note'])
+            elif self.path=='/api/handover':
+                qualification.handover(db,user,data['lead'],data['sales_id'],data['note'])
+            elif self.path=='/api/handover-resolve':
+                qualification.resolve_handover(db,user,data['lead'],data['action'],data['note'])
             elif self.path=='/api/assign':
                 identity.assign(db,user,data['lead'],data['member'],data['due'],data['reason'])
             elif self.path=='/api/review':

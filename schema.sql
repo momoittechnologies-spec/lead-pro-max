@@ -75,3 +75,45 @@ CREATE TABLE IF NOT EXISTS worker_heartbeat (
  workspace TEXT PRIMARY KEY REFERENCES workspace(id), mode TEXT NOT NULL,
  state TEXT NOT NULL, updated INTEGER NOT NULL
 );
+
+-- Phase 4: immutable evidence submissions, reviewed qualification and handover history.
+CREATE TABLE IF NOT EXISTS qualification_policy (
+ workspace TEXT PRIMARY KEY REFERENCES workspace(id),
+ version INTEGER NOT NULL CHECK(version>=1), weights TEXT NOT NULL,
+ threshold INTEGER NOT NULL CHECK(threshold BETWEEN 50 AND 100)
+);
+CREATE TABLE IF NOT EXISTS lead_evidence (
+ workspace TEXT NOT NULL, id TEXT NOT NULL, lead_id TEXT NOT NULL,
+ signal TEXT NOT NULL CHECK(signal IN ('FIT','OBSERVED_GAP','NEED','ENGAGEMENT','AUTHORITY','BUDGET','TIMELINE','PERMISSION','OPT_OUT')),
+ origin TEXT NOT NULL CHECK(origin IN ('PUBLIC_WEBSITE','PUBLIC_DIRECTORY','PROSPECT_COMMUNICATION','RESEARCH_NOTE','SYNTHETIC')),
+ source_ref TEXT NOT NULL, excerpt TEXT NOT NULL,
+ actor TEXT NOT NULL, created INTEGER NOT NULL,
+ PRIMARY KEY(workspace,id),
+ FOREIGN KEY(workspace,lead_id) REFERENCES lead(workspace,id),
+ FOREIGN KEY(workspace,actor) REFERENCES member(workspace,id)
+);
+CREATE TABLE IF NOT EXISTS qualification_review (
+ workspace TEXT NOT NULL, id TEXT NOT NULL, lead_id TEXT NOT NULL,
+ reviewer TEXT NOT NULL, created INTEGER NOT NULL, policy_version INTEGER NOT NULL,
+ weights TEXT NOT NULL, threshold INTEGER NOT NULL, references_json TEXT NOT NULL,
+ score INTEGER NOT NULL CHECK(score BETWEEN 0 AND 100), note TEXT NOT NULL,
+ PRIMARY KEY(workspace,id),
+ FOREIGN KEY(workspace,lead_id) REFERENCES lead(workspace,id),
+ FOREIGN KEY(workspace,reviewer) REFERENCES member(workspace,id)
+);
+CREATE TABLE IF NOT EXISTS sales_handover (
+ workspace TEXT NOT NULL, id TEXT NOT NULL, lead_id TEXT NOT NULL,
+ review_id TEXT NOT NULL, sales_id TEXT NOT NULL, approved_by TEXT NOT NULL,
+ approved_at INTEGER NOT NULL, note TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('PENDING','ACCEPTED','RETURNED','CANCELLED')),
+ updated_at INTEGER NOT NULL, resolution TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(workspace,id),
+ FOREIGN KEY(workspace,lead_id) REFERENCES lead(workspace,id),
+ FOREIGN KEY(workspace,review_id) REFERENCES qualification_review(workspace,id),
+ FOREIGN KEY(workspace,sales_id) REFERENCES member(workspace,id),
+ FOREIGN KEY(workspace,approved_by) REFERENCES member(workspace,id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_handover ON sales_handover(workspace,lead_id)
+ WHERE status IN ('PENDING','ACCEPTED');
+CREATE INDEX IF NOT EXISTS evidence_by_lead ON lead_evidence(workspace,lead_id);
+CREATE INDEX IF NOT EXISTS review_by_lead ON qualification_review(workspace,lead_id);

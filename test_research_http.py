@@ -14,6 +14,7 @@ class ResearchHTTP(unittest.TestCase):
         with db:
             identity.add_member(db,'demo','ceo','Test CEO','CEO','test-password-123')
             identity.add_member(db,'demo','hr1','Test HR','HR','test-password-123')
+            identity.add_member(db,'demo','sales1','Test Sales','SALES','test-password-123')
         db.close()
         server=HTTPServer(('127.0.0.1',0),Handler);self.server=server
         def run():
@@ -60,3 +61,29 @@ class ResearchHTTP(unittest.TestCase):
         h,hcsrf,hr=self.login('hr1')
         self.assertIsNone(hr['research']);self.assertEqual(hr['reports'],{})
         self.assertEqual(self.req('/api/campaign',camp,h,hcsrf)[0],403)
+
+    def test_qualification_handover_http(self):
+        c,csrf,_=self.login('ceo')
+        # Find scoped sales member ID in the manager's response.
+        _,_,raw=self.req('/api/office',cookie=c)
+        sales_id=next(m['id'] for m in json.loads(raw)['team'] if m['username']=='sales1')
+        refs={}
+        for signal in ('FIT','NEED','ENGAGEMENT','PERMISSION'):
+            payload={'lead':'0','signal':signal,'origin':'SYNTHETIC','source_ref':'Fictional case file','excerpt':'Synthetic evidence for '+signal,'attested':True}
+            self.assertEqual(self.req('/api/evidence',payload,c,csrf)[0],200)
+        _,_,raw=self.req('/api/office',cookie=c)
+        for ev in json.loads(raw)['qualification']['items']['0']['evidence']:
+            refs[ev['signal']]=ev['id']
+        payload={'lead':'0','references':refs,'note':'Reviewed synthetic example'}
+        self.assertEqual(self.req('/api/qualify',payload,c)[0],403)
+        self.assertEqual(self.req('/api/qualify',payload,c,csrf)[0],200)
+        _,_,raw=self.req('/api/office',cookie=c)
+        self.assertEqual(json.loads(raw)['qualification']['items']['0']['status'],'READY_FOR_HANDOVER')
+        self.assertEqual(self.req('/api/handover',{'lead':'0','sales_id':sales_id,'note':'Synthetic handover'},c,csrf)[0],200)
+        s,sc,office=self.login('sales1')
+        self.assertEqual([l['id'] for l in office['leads']],['0'])
+        self.assertEqual(self.req('/api/handover-resolve',{'lead':'0','action':'ACCEPT','note':'Accepted internally'},s,sc)[0],200)
+        self.assertEqual(self.req('/api/evidence',{'lead':'0','signal':'OPT_OUT','origin':'SYNTHETIC','source_ref':'Fictional reply','excerpt':'Do not contact','attested':True},s,sc)[0],200)
+        _,_,raw=self.req('/api/office',cookie=s);self.assertEqual(json.loads(raw)['leads'],[])
+        _,_,raw=self.req('/api/office',cookie=c);self.assertEqual(json.loads(raw)['qualification']['items']['0']['status'],'DO_NOT_CONTACT')
+        self.assertEqual(self.req('/api/handover',{'lead':'0','sales_id':sales_id,'note':'Not allowed'},c,csrf)[0],400)

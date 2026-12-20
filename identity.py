@@ -51,7 +51,9 @@ def board(db,user):
       WHERE l.workspace=?'''
     args=[user['workspace']]
     if user['role']=='EXECUTIVE': query+=' AND a.member_id=?'; args.append(user['id'])
-    if user['role']=='SALES': query+=" AND l.stage='HANDOVER'"
+    if user['role']=='SALES':
+        query+=" AND l.stage='HANDOVER' AND l.permission!='BLOCKED' AND EXISTS(SELECT 1 FROM sales_handover h WHERE h.workspace=l.workspace AND h.lead_id=l.id AND h.sales_id=? AND h.status IN ('PENDING','ACCEPTED'))"
+        args.append(user['id'])
     return [dict(r) for r in db.execute(query+' ORDER BY l.name',args)]
 
 def team(db,user):
@@ -64,8 +66,8 @@ def assign(db,user,lead,member,due,reason):
     if not isinstance(due,str) or date.fromisoformat(due).isoformat()!=due or date.fromisoformat(due)<date.today(): raise ValueError('Choose today or a future date.')
     with db:
         target=db.execute("SELECT id,name FROM member WHERE workspace=? AND id=? AND active=1 AND role='EXECUTIVE'",(user['workspace'],member)).fetchone()
-        prospect=db.execute('SELECT permission FROM lead WHERE workspace=? AND id=?',(user['workspace'],lead)).fetchone()
-        if not target or not prospect or prospect['permission']=='BLOCKED': raise ValueError('Assignment unavailable.')
+        prospect=db.execute('SELECT permission,stage FROM lead WHERE workspace=? AND id=?',(user['workspace'],lead)).fetchone()
+        if not target or not prospect or (prospect['permission']=='BLOCKED' or prospect['stage']=='HANDOVER'): raise ValueError('Assignment unavailable.')
         db.execute('INSERT INTO assignment VALUES(?,?,?,?,?) ON CONFLICT(workspace,lead_id) DO UPDATE SET member_id=excluded.member_id,due=excluded.due,reason=excluded.reason',(user['workspace'],lead,member,due,reason.strip()))
         audit(db,user,'ASSIGNED',target['name']+' · '+reason.strip(),lead)
 
@@ -75,7 +77,7 @@ def review(db,user,lead,note,stage):
     if stage not in ('RESEARCH','REVIEW'): raise ValueError('Only research and review are currently enabled.')
     with db:
         visible=next((r for r in board(db,user) if r['id']==lead),None)
-        if not visible or visible['permission']=='BLOCKED': raise PermissionError()
+        if not visible or (visible['permission']=='BLOCKED' or visible['stage']=='HANDOVER'): raise PermissionError()
         db.execute('UPDATE lead SET stage=? WHERE workspace=? AND id=?',(stage,user['workspace'],lead))
         audit(db,user,'RESEARCH_NOTE',note.strip(),lead)
 
@@ -88,4 +90,9 @@ def set_active(db,user,member,active):
         if not active:
             db.execute('DELETE FROM session WHERE workspace=? AND member_id=?',(user['workspace'],member))
             db.execute('DELETE FROM assignment WHERE workspace=? AND member_id=?',(user['workspace'],member))
+            pending=db.execute("SELECT id,lead_id FROM sales_handover WHERE workspace=? AND sales_id=? AND status IN ('PENDING','ACCEPTED')",(user['workspace'],member)).fetchall()
+            for h in pending:
+                db.execute("UPDATE sales_handover SET status='RETURNED',updated_at=?,resolution='Sales closer deactivated' WHERE workspace=? AND id=?",(int(time.time()),user['workspace'],h['id']))
+                db.execute("UPDATE lead SET stage='REVIEW',permission=CASE WHEN permission='BLOCKED' THEN 'BLOCKED' ELSE 'UNKNOWN' END WHERE workspace=? AND id=?",(user['workspace'],h['lead_id']))
+                audit(db,user,'HANDOVER_RETURNED','Sales closer deactivated',h['lead_id'])
         audit(db,user,'MEMBER_ENABLED' if active else 'MEMBER_DISABLED',member)

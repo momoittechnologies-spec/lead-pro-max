@@ -8,25 +8,31 @@ async function api(path,body){
  const opt=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':state?.user.csrf||''},body:JSON.stringify(body)};
  const r=await fetch('/api/'+path,opt);const data=await r.json();if(!r.ok){const e=new Error(data.error||'Request failed');e.status=r.status;throw e}return data;
 }
-function signIn(){state=null;$('office').hidden=true;$('login').hidden=false;$('login-form').reset()}
+function signIn(){
+ state=null;submitAction=null;view='overview';
+ if($('modal').open)$('modal').close();
+ for(const id of ['metrics','recent','history','columns','members','services','campaigns','qual-summary','rubric-weights','qual-cards','fields'])$(id).replaceChildren();
+ for(const id of ['who','welcome','notice','company-name','ideal-client','worker-detail','worker-sidebar','rubric-version','rubric-threshold','modal-title','form-error'])$(id).textContent='';
+ $('search').value='';$('qual-filter').value='ALL';$('office').hidden=true;$('login').hidden=false;$('login-form').reset()
+}
 async function refresh(){try{state=await api('office');$('office').hidden=false;$('login').hidden=true;render()}catch(e){if(e.status===401)signIn();else $('notice').textContent=e.message}}
 $('login-form').addEventListener('submit',async e=>{e.preventDefault();$('login-error').textContent='';try{await api('login',Object.fromEntries(new FormData(e.target)));e.target.reset();await refresh()}catch(err){$('login-error').textContent=err.message}});
 $('logout').onclick=async()=>{try{await api('logout',{});signIn()}catch(e){$('notice').textContent=e.message}};
-function setView(v){view=v;for(const id of ['overview','research','board','team','activity'])$(id).hidden=id!==v;const titles={overview:'Overview',research:'AI Research Department',board:'Lead intelligence',team:'Workforce',activity:'Activity log'};$('title').textContent=titles[v];document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===v))}
+function setView(v){view=v;for(const id of ['overview','research','board','qualification','team','activity'])$(id).hidden=id!==v;const titles={overview:'Overview',research:'AI Research Department',board:'Lead intelligence',qualification:'Qualification centre',team:'Workforce',activity:'Activity log'};$('title').textContent=titles[v];document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===v))}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>setView(b.dataset.view));
-function render(){const {user,leads,team,activity}=state;const hr=user.role==='HR';const canTeam=managers.includes(user.role)||hr;for(const b of document.querySelectorAll('nav button'))b.hidden=(hr&&['board','activity'].includes(b.dataset.view))||(!canTeam&&b.dataset.view==='team')||(!state.research&&b.dataset.view==='research');
- if(hr&&['board','activity'].includes(view)||!canTeam&&view==='team'||!state.research&&view==='research')view='overview';
+function render(){const {user,leads,team,activity}=state;const hr=user.role==='HR';const canTeam=managers.includes(user.role)||hr;for(const b of document.querySelectorAll('nav button'))b.hidden=(hr&&['board','activity','qualification'].includes(b.dataset.view))||(!canTeam&&b.dataset.view==='team')||(!state.research&&b.dataset.view==='research');
+ if(hr&&['board','activity','qualification'].includes(view)||!canTeam&&view==='team'||!state.research&&view==='research')view='overview';
  $('who').textContent=user.name+' · '+roles[user.role];$('welcome').textContent='Welcome, '+user.name.split(' · ')[0];
- const metrics=hr?[['Team members',team.length],['Active members',team.filter(x=>x.active).length]]:[['Organisations',leads.length],['Research queued',leads.filter(x=>state.reports?.[x.id]?.state==='QUEUED').length],['Assigned',leads.filter(x=>x.member_id).length],['In review',leads.filter(x=>x.stage==='REVIEW').length]];
+ const metrics=hr?[['Team members',team.length],['Active members',team.filter(x=>x.active).length]]:[['Organisations',leads.length],['Research queued',leads.filter(x=>x.permission!=='BLOCKED'&&state.reports?.[x.id]?.state==='QUEUED').length],['Assigned',leads.filter(x=>x.member_id).length],['Ready for handover',leads.filter(x=>state.qualification?.items[x.id]?.status==='READY_FOR_HANDOVER').length],['Sales handovers',leads.filter(x=>x.stage==='HANDOVER').length]];
  $('metrics').replaceChildren(...metrics.map(([name,n])=>{const c=el('div',undefined,'metric');c.append(el('small',name),el('strong',n));return c}));
- events($('recent'),activity.slice(0,6));events($('history'),activity);renderBoard();renderTeam();renderResearch();setView(view);
+ events($('recent'),activity.slice(0,6));events($('history'),activity);renderBoard();renderTeam();renderResearch();renderQualification();setView(view);
 }
 function events(root,items){root.replaceChildren();if(!items.length)root.append(el('p','No activity recorded yet.','empty'));for(const a of items){const d=el('div',undefined,'event');d.append(el('strong',a.event.replaceAll('_',' ')),el('p',a.detail),el('small',a.actor+' · '+new Date(a.created*1000).toLocaleString()));root.append(d)}}
 $('search').oninput=renderBoard;
-function renderBoard(){if(!state)return;const {user,leads}=state;$('columns').replaceChildren();const term=$('search').value.toLowerCase();for(const [stage,label] of [['RESEARCH','Research'],['REVIEW','Human review'],['HANDOVER','Handover']]){const items=leads.filter(l=>l.stage===stage&&l.name.toLowerCase().includes(term));const col=el('div',undefined,'column');const head=el('h3',label);head.append(el('span',items.length,'count'));col.append(head);if(!items.length)col.append(el('p','No organisations here.','empty'));for(const l of items){const c=el('article',undefined,'card');c.append(el('span',l.permission==='BLOCKED'?'Do not contact':'Research only','tag warn'),el('h3',l.name),el('p','Source: '+l.source+' · '+(state.reports?.[l.id]?.state||'No evidence queued')),el('p',l.assigned_to?'Assigned to '+l.assigned_to+' · Due '+l.due:'Unassigned'));if(l.reason)c.append(el('p',l.reason));if(state.reports?.[l.id]){const b=el('button','View research dossier');b.className='dossier-button';b.onclick=()=>dossier(l);c.append(b)}if(l.permission!=='BLOCKED'&&managers.includes(user.role)){const b=el('button','Assign executive');b.onclick=()=>assignment(l);c.append(b)}if(l.permission!=='BLOCKED'&&(managers.includes(user.role)||user.role==='EXECUTIVE')){const b=el('button','Add research note');b.onclick=()=>review(l);c.append(b)}col.append(c)}$('columns').append(col)}}
+function renderBoard(){if(!state)return;const {user,leads}=state;$('columns').replaceChildren();const term=$('search').value.toLowerCase();for(const [stage,label] of [['RESEARCH','Research'],['REVIEW','Human review'],['HANDOVER','Handover']]){const items=leads.filter(l=>l.stage===stage&&l.name.toLowerCase().includes(term));const col=el('div',undefined,'column');const head=el('h3',label);head.append(el('span',items.length,'count'));col.append(head);if(!items.length)col.append(el('p','No organisations here.','empty'));for(const l of items){const c=el('article',undefined,'card');c.append(el('span',qualLabel(state.qualification.items[l.id]?.status),qualClass(state.qualification.items[l.id]?.status)),el('h3',l.name),el('p','Source: '+l.source+' · '+(state.reports?.[l.id]?.state||'No evidence queued')),el('p',state.qualification.items[l.id]?.handover?'Sales: '+state.qualification.items[l.id].handover.sales_name:l.assigned_to?'Assigned to '+l.assigned_to+' · Due '+l.due:'Unassigned'));if(l.reason)c.append(el('p',l.reason));if(state.reports?.[l.id]){const b=el('button','View research dossier');b.className='dossier-button';b.onclick=()=>dossier(l);c.append(b)}if(l.permission!=='BLOCKED'&&l.stage!=='HANDOVER'&&managers.includes(user.role)){const b=el('button','Assign executive');b.onclick=()=>assignment(l);c.append(b)}if(l.permission!=='BLOCKED'&&l.stage!=='HANDOVER'&&(managers.includes(user.role)||user.role==='EXECUTIVE')){const b=el('button','Add research note');b.onclick=()=>review(l);c.append(b)}const q=el('button','Qualification dossier');q.onclick=()=>qualificationDossier(l);c.append(q);col.append(c)}$('columns').append(col)}}
 function renderTeam(){const {user,team}=state;$('members').replaceChildren();$('add-member').hidden=!['CEO','HR'].includes(user.role);for(const m of team){const c=el('article',undefined,'person');c.append(el('div',m.name.slice(0,2).toUpperCase(),'avatar'),el('h3',m.name),el('p',roles[m.role]+' · '+m.username),el('span',m.active?'Active':'Inactive','tag'));if(['CEO','HR'].includes(user.role)&&m.role!=='CEO'){const b=el('button',m.active?'Deactivate':'Reactivate');b.onclick=()=>openForm(b.textContent+' '+m.name,[],async()=>api('member-active',{member:m.id,active:!m.active}));c.append(b)}$('members').append(c)}}
 function field(name,label,type='text',options){const l=el('label',label);let input;if(options){input=el('select');for(const [value,text] of options){const o=el('option',text);o.value=value;input.append(o)}}else if(type==='textarea')input=el('textarea');else{input=el('input');input.type=type}input.name=name;input.required=true;if(name==='password'){input.minLength=12;input.maxLength=128;input.autocomplete='new-password'}if(name==='due'){const d=new Date();input.min=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}l.append(input);return l}
-function openForm(title,fields,action){$('save-action').hidden=false;$('modal-title').textContent=title;$('fields').replaceChildren(...fields);$('form-error').textContent='';submitAction=action;$('modal').showModal()}
+function openForm(title,fields,action){$('save-action').hidden=false;$('modal-title').textContent=title;$('fields').replaceChildren(...fields);$('form-error').textContent='';submitAction=action;if(!$('modal').open)$('modal').showModal()}
 $('close-modal').onclick=()=>$('modal').close();
 $('action-form').onsubmit=async e=>{e.preventDefault();if(!submitAction)return;$('save-action').disabled=true;try{await submitAction(Object.fromEntries(new FormData(e.target)));$('modal').close();$('notice').textContent='Saved successfully.';await refresh()}catch(err){$('form-error').textContent=err.message}finally{$('save-action').disabled=false}};
 $('add-member').onclick=()=>openForm('Add team member',[field('name','Full name'),field('username','Username'),field('role','Role','select',Object.entries(roles).filter(([r])=>r!=='CEO'&&(state.user.role==='CEO'||r!=='HR'))),field('password','Initial password','password')],data=>api('members',data));
@@ -34,7 +40,7 @@ function assignment(l){const options=state.team.filter(x=>x.role==='EXECUTIVE'&&
 function review(l){openForm('Research · '+l.name,[field('stage','Stage','select',[['RESEARCH','Research'],['REVIEW','Human review']]),field('note','Evidence or research note','textarea')],d=>api('review',{...d,lead:l.id}))}
 function renderResearch(){
  const r=state.research;
- if(!r){$('worker-sidebar').textContent='Research management restricted';return}
+ if(!r){for(const id of ['company-name','ideal-client','worker-detail','worker-status'])$(id).textContent='';$('services').replaceChildren();$('campaigns').replaceChildren();$('worker-sidebar').textContent='Research management restricted';return}
  const p=r.profile;$('company-name').textContent=p?.company||'Set up your company profile';
  $('services').replaceChildren(...(p?.services||[]).map(s=>el('span',s,'tag')));
  $('ideal-client').textContent=p?.ideal_client||'Define your target customers.';
@@ -79,5 +85,104 @@ function dossier(l){
    const retry=el('button','Retry failed research');retry.type='button';retry.onclick=async()=>{try{await api('research-retry',{lead:l.id});$('modal').close();await refresh()}catch(err){$('form-error').textContent=err.message}}; $('fields').append(retry)
  }
  $('modal').showModal()
+}
+const qualNames={NOT_REVIEWED:'Not reviewed',RESEARCH_REQUIRED:'Research required',REVIEW_REQUIRED:'Review required',FIT_ONLY:'Fit only',OBSERVED_GAP:'Observed gap',CONFIRMED_REQUIREMENT:'Confirmed requirement',READY_FOR_HANDOVER:'Ready for handover',DO_NOT_CONTACT:'Do not contact',HANDOVER_PENDING:'Awaiting sales',HANDOVER_ACCEPTED:'Sales accepted'};
+function qualLabel(s){return qualNames[s]||'Not reviewed'}
+function qualClass(s){return s==='DO_NOT_CONTACT'?'tag blocked':s==='READY_FOR_HANDOVER'||s?.startsWith('HANDOVER')?'tag ready':'tag warn'}
+function button(label,fn,cls){const b=el('button',label,cls);b.type='button';b.onclick=fn;return b}
+function renderQualification(){
+ const q=state.qualification;if(!q?.policy){for(const id of ['qual-summary','rubric-weights','qual-cards'])$(id).replaceChildren();$('rubric-version').textContent='';$('rubric-threshold').textContent='';return}
+ const entries=state.leads.map(lead=>({lead,item:q.items[lead.id]})).filter(x=>x.item);
+ const counts=[['Ready for handover','READY_FOR_HANDOVER'],['Confirmed requirement','CONFIRMED_REQUIREMENT'],['Do not contact','DO_NOT_CONTACT']];
+ $('qual-summary').replaceChildren(...counts.map(([name,key])=>{const card=el('div',undefined,'metric');card.append(el('small',name),el('strong',entries.filter(x=>x.item.status===key).length));return card}));
+ $('edit-rubric').hidden=!['CEO','HEAD'].includes(state.user.role);
+ $('rubric-version').textContent='Version '+q.policy.version;
+ $('rubric-threshold').textContent='Threshold '+q.policy.threshold+'/100';
+ $('rubric-weights').replaceChildren(...Object.entries(q.criteria).map(([k,name])=>{const b=el('div',undefined,'rubric-weight');b.append(el('span',name),el('strong',q.policy.weights[k]+' pts'));return b}));
+ renderQualCards()
+}
+function scoreView(item){
+ const box=el('div',undefined,'score-view');
+ if(!item.review){box.append(el('span','Not scored yet','empty'));return box}
+ const title=el('div',undefined,'score-label');title.append(el('strong',item.review.score+'/100'),el('small','Reviewed score'));
+ const progress=el('progress');progress.max=100;progress.value=item.review.score;
+ box.append(title,progress);
+ if(item.review.policy_version!==state.qualification.policy.version)box.append(el('small','Previous rubric — review again'));
+ return box
+}
+function renderQualCards(){
+ const q=state?.qualification;if(!q?.policy)return;
+ const filter=$('qual-filter').value;const items=state.leads.map(lead=>({lead,item:q.items[lead.id]})).filter(x=>x.item&&(filter==='ALL'||x.item.status===filter||(filter==='HANDOVER'&&x.item.status.startsWith('HANDOVER'))||(filter==='REVIEW'&&['NOT_REVIEWED','RESEARCH_REQUIRED','REVIEW_REQUIRED','FIT_ONLY'].includes(x.item.status))));
+ const rank=x=>x.item.status==='READY_FOR_HANDOVER'?0:x.item.status.startsWith('HANDOVER')?1:x.item.status==='DO_NOT_CONTACT'?3:2;
+ items.sort((a,b)=>rank(a)-rank(b)||((b.item.review?.score||0)-(a.item.review?.score||0))||a.lead.name.localeCompare(b.lead.name));
+ $('qual-cards').replaceChildren();
+ for(const {lead:l,item:i} of items){
+   const c=el('article',undefined,'panel qual-card');const tags=el('div',undefined,'service-tags');tags.append(el('span',qualLabel(i.status),qualClass(i.status)));if(i.synthetic)tags.append(el('span','Fictional','tag'));
+   c.append(tags,el('h3',l.name),scoreView(i),el('p',i.evidence.length+' evidence records · '+(i.handover?'Sales: '+i.handover.sales_name:'Research / review')),button('Open qualification dossier',()=>qualificationDossier(l),'dossier-button'));$('qual-cards').append(c)
+ }
+ if(!items.length)$('qual-cards').append(el('p','No matching opportunities.','empty'));
+}
+$('qual-filter').onchange=renderQualCards;
+$('edit-rubric').onclick=()=>{
+ const q=state.qualification;
+ const fields=Object.entries(q.criteria).map(([k,name])=>{const f=field(k,name+' points','number');const n=f.querySelector('input');n.min=0;n.max=100;n.step=1;n.value=q.policy.weights[k];return f});
+ const threshold=field('threshold','Handover threshold (50–100)','number');const n=threshold.querySelector('input');n.min=50;n.max=100;n.step=1;n.value=q.policy.threshold;
+ fields.push(threshold,el('p','Weights must total 100. Existing unhanded reviews need reapproval after a change.'));
+ openForm('Configure qualification rubric',fields,d=>{const weights=Object.fromEntries(Object.keys(q.criteria).map(k=>[k,Number(d[k])]));if(Object.values(weights).reduce((a,b)=>a+b,0)!==100)throw Error('Weights must total 100.');return api('qualification-policy',{weights,threshold:Number(d.threshold)})})
+};
+function qualificationDossier(l){
+ const q=state.qualification,i=q.items[l.id],nodes=[];if(!i)return;
+ submitAction=null;
+ nodes.push(el('span',qualLabel(i.status),qualClass(i.status)),scoreView(i));
+ if(i.synthetic)nodes.push(el('p','Fictional lead · internal simulation only.','muted'));
+ const gates=el('div',undefined,'gates');for(const [key,label] of [['fit','Service fit'],['need','Confirmed need'],['engagement','Requested next step'],['permission','Contact permission'],['score','Current score threshold']])gates.append(el('div',(i.gates[key]?'✓ ':'○ ')+label,i.gates[key]?'gate pass':'gate'));
+ nodes.push(gates);
+ if(i.review)nodes.push(el('p','Reviewer note: '+i.review.note));
+ if(i.handover){nodes.push(el('h3','Internal sales handover'),el('p',i.handover.sales_name+' · '+i.handover.status),el('p',i.handover.note));if(i.handover.resolution)nodes.push(el('p',i.handover.resolution))}
+ nodes.push(el('h3','Submitted evidence'));
+ if(!i.evidence.length)nodes.push(el('p','No human-submitted evidence yet.','empty'));
+ for(const e of i.evidence){const b=el('div',undefined,'evidence-item');b.append(el('strong',q.signals[e.signal]),el('small',e.origin.replaceAll('_',' ')+' · '+e.actor+' · '+new Date(e.created*1000).toLocaleString()),el('p',e.source_ref),el('p',e.excerpt));nodes.push(b)}
+ const actions=el('div',undefined,'dossier-actions');const manager=managers.includes(state.user.role);
+ if(l.permission!=='BLOCKED'){
+   if(!i.handover&&(manager||state.user.role==='EXECUTIVE')){
+     actions.append(button('Add evidence',()=>addEvidence(l,false)));
+     if(manager)actions.append(button('Review and score',()=>qualify(l),'primary'));
+   }
+   if(i.status==='READY_FOR_HANDOVER'&&manager)actions.append(button('Approve handover',()=>handover(l),'primary'));
+   if(i.handover){
+      if(state.user.role==='SALES'&&i.handover.status==='PENDING')actions.append(button('Accept handover',()=>resolveHandover(l,'ACCEPT'),'primary'));
+      if(manager||state.user.role==='SALES')actions.append(button('Return for review',()=>resolveHandover(l,'RETURN')));
+   }
+   actions.append(button('Record do-not-contact',()=>addEvidence(l,true),'danger'));
+ }
+ nodes.push(actions);
+ $('modal-title').textContent=l.name;$('fields').replaceChildren(...nodes);$('form-error').textContent='';$('save-action').hidden=true;if(!$('modal').open)$('modal').showModal()
+}
+function addEvidence(l,block){
+ const q=state.qualification,i=q.items[l.id],options=Object.entries(q.signals).filter(([k])=>block?k==='OPT_OUT':k!=='OPT_OUT');
+ const origins=i.synthetic?[['SYNTHETIC','Fictional scenario']]:[['PUBLIC_WEBSITE','Public company website'],['PUBLIC_DIRECTORY','Public directory'],['PROSPECT_COMMUNICATION','Direct prospect communication'],['RESEARCH_NOTE','Researcher observation']];
+ if(!i.synthetic&&block)origins.splice(0,origins.length,['PROSPECT_COMMUNICATION','Direct prospect communication'],['RESEARCH_NOTE','Reported restriction']);
+ const fields=[el('p',block?'This will block contact, remove the assignment and cancel any active handover. There is no unblock action in this pilot.':'Record a redacted source excerpt or observation. Do not enter personal emails, phone numbers or private customer data. Direct buying signals require direct prospect communication.'),
+ field('signal','Evidence type','select',options),field('origin','Source type','select',origins),field('source_ref','Source URL or redacted reference'),field('excerpt','Evidence excerpt or observation','textarea'),field('attested','Evidence declaration','select',[['no','Not yet checked'],['yes','I checked the source and used redacted facts']])];
+ openForm(block?'Record do-not-contact':'Add evidence',fields,d=>{if(d.attested!=='yes')throw Error('Evidence declaration is required.');return api('evidence',{...d,lead:l.id,attested:true})})
+}
+function qualify(l){
+ const q=state.qualification,i=q.items[l.id],refs=i.review?.references||{};
+ const fields=[el('p','Select only evidence that you have personally reviewed. Unselected criteria receive zero points.')];
+ for(const [key,name] of Object.entries(q.signals)){
+  if(key==='OPT_OUT')continue;
+  const opts=[['','Not established'],...i.evidence.filter(e=>e.signal===key).map(e=>[e.id,e.excerpt.slice(0,90)+' · '+e.source_ref.slice(0,40)])];
+  const f=field(key,name+(q.criteria[key]?' · '+q.policy.weights[key]+' pts':''),'select',opts);const select=f.querySelector('select');select.required=false;select.value=refs[key]||'';fields.push(f)
+ }
+ fields.push(field('note','Qualification review note','textarea'));
+ openForm('Review qualification · '+l.name,fields,d=>{const references={};for(const key of Object.keys(q.signals))if(key!=='OPT_OUT'&&d[key])references[key]=d[key];return api('qualify',{lead:l.id,references,note:d.note})})
+}
+function handover(l){
+ const sales=state.team.filter(m=>m.role==='SALES'&&m.active).map(m=>[m.id,m.name]);
+ if(!sales.length){$('notice').textContent='Create an active sales closer first.';$('modal').close();return}
+ openForm('Approve internal handover',[el('p','This assigns the opportunity internally. It does not send an email, make a call or authorise automatic outreach.'),field('sales_id','Sales closer','select',sales),field('note','Handover brief','textarea')],d=>api('handover',{...d,lead:l.id}))
+}
+function resolveHandover(l,action){
+ openForm(action==='ACCEPT'?'Accept sales handover':'Return for review',[field('note',action==='ACCEPT'?'Next internal action':'Reason for return','textarea')],d=>api('handover-resolve',{...d,lead:l.id,action}))
 }
 refresh();

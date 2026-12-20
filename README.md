@@ -1,6 +1,6 @@
 # LEAD PRO MAX · MOMO IT TECHNOLOGIES
 
-Phase 3 local research pilot. No paid API or package installation needed. The office portal remains a localhost development environment, not a production service.
+Phase 4 local qualification and research pilot. No paid API or package installation needed. The office portal remains a localhost development environment, not a production service.
 
 ## Start on Windows
 
@@ -13,7 +13,7 @@ Download the repository ZIP (Code → Download ZIP) or update your local checkou
 - Sign in as the executive to view only assigned leads, inspect their dossiers and record research notes.
 - HR manages workforce without lead access. Marketing heads and supervisors assign leads and initiate research campaigns. The CEO and marketing head can edit the company profile.
 - Deactivation revokes sessions and unassigns cards.
-- Research and human review are available. Sales handover and outbound delivery remain locked.
+- Research, qualification and internal sales handover are available. Outbound delivery remains locked.
 
 ## Try the research workflow
 
@@ -31,12 +31,24 @@ Download the repository ZIP (Code → Download ZIP) or update your local checkou
 - Live source and model runtime were not executed in the development environment. The API contract was exercised with fixtures and a mocked local model. The first real pilot must be observed on the office PC. A failed job displays an error and remains review-only; retry from its dossier after checking the endpoint. Discovery errors require a new campaign.
 - No automatic cloud model fallback, Google Maps extraction, LinkedIn automation, email or AI voice. No paid API dependency.
 
+## Try Phase 4 qualification
+
+Use fictional data first. From Workforce, create an active Sales closer. In Qualification, select a fictional lead and open its dossier.
+
+1. Select Add evidence and record fictional source material for Service and customer fit, Confirmed requirement, Requested a next sales step, and Permission to contact. Each is a separate evidence entry. Mark the source as synthetic and attest that the sample is a checked fictional scenario.
+2. A CEO, marketing head or supervisor selects the matching evidence during Review and score. The default rubric awards 20 + 30 + 25 = 75 points for these first three criteria. Explicit documented permission is a non-scored mandatory gate.
+3. If all gates are met and the configured score threshold is met, approve an **internal** handover to the active sales closer. The sales closer logs in to accept or return it. Fictional handovers remain simulated and must never be used for real sales.
+4. Try Record do-not-contact from the dossier: this removes any research assignment, cancels the active sales handover, blocks future qualification/high-score overrides, and prevents research claim for that organisation. There is no unblock action in this pilot.
+5. Use Configure rubric (CEO or head only) to change the six weights, which must total 100, and the threshold (50–100). New policy versions require re-review for unhanded opportunities. Returning a handover, deactivating its closer, or submitting new evidence after a review also requires fresh approval.
+
+Website evidence is a manually entered public URL and redacted observation/excerpt, not an automated crawl or verified technical diagnostic. Direct buying signals and contact permission require a human-entered direct prospect communication reference; public directories cannot establish them. Do not enter personal contacts, patient data, confidential client records, or private correspondence. The pilot does not independently validate operator claims.
+
 ## Developer checks
 
 Run `python -m unittest -v` from this folder. The tests use temporary or in-memory data, mocked model responses and local HTTP only. Browser rendering could not be smoke-tested in the development environment. JavaScript syntax was checked.
 
 ## Boundaries
 
-Do not expose this server to the public Internet or enter private personal/customer data. Authentication and permissions are a local development implementation, not production assurance. A matching service or evidence excerpt does not establish a requirement or purchase intent. Research results are unverified hypotheses; sales readiness remains UNKNOWN. Outreach remains disabled.
+Do not expose this server to the public Internet or enter private personal/customer data. Authentication and permissions are a local development implementation, not production assurance. A matching service or evidence excerpt does not establish a requirement or purchase intent. AI research results remain unverified hypotheses and carry UNKNOWN sales readiness. Human reviewers can qualify an internal opportunity using separate evidence and mandatory gates. The score measures the weighted reviewed criteria, not likelihood of closing. Contact restriction is organisation-level within the local workspace/source identity; it is not a complete cross-channel suppression system. Outreach remains disabled.
 
 Official interfaces referenced: [Wikidata Query Service](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service), [Ollama Generate API](https://docs.ollama.com/api/generate).
