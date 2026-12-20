@@ -5,6 +5,7 @@ import identity
 import research
 import qualification
 import workstation
+import emaildesk
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -74,7 +75,7 @@ class Handler(BaseHTTPRequestHandler):
         ids={r['id'] for r in leads}
         activity=[] if user['role']=='HR' else [dict(r) for r in db.execute('''SELECT a.lead_id,a.event,a.detail,a.created,m.name actor FROM activity a
            JOIN member m ON m.workspace=a.workspace AND m.id=a.actor WHERE a.workspace=? ORDER BY a.id DESC LIMIT 100''',(user['workspace'],)) if r['lead_id'] in ids or (r['lead_id'] is None and user['role']=='CEO')]
-        return self.respond(200,{'user':dict(user),'leads':leads,'team':identity.team(db,user),'activity':activity,'research':research.campaign_view(db,user),'reports':research.reports(db,user,leads),'qualification':qualification.view(db,user,leads),'workstation':workstation.view(db,user)})
+        return self.respond(200,{'user':dict(user),'leads':leads,'team':identity.team(db,user),'activity':activity,'research':research.campaign_view(db,user),'reports':research.reports(db,user,leads),'qualification':qualification.view(db,user,leads),'workstation':workstation.view(db,user),'email':emaildesk.view(db,user)})
 
     def do_POST(self):
         if not self.guard(True): return self.respond(403,{'error':'Forbidden'})
@@ -131,6 +132,18 @@ class Handler(BaseHTTPRequestHandler):
                 workstation.transition(db,user,data['task'],data['action'],data['note'])
             elif self.path=='/api/interaction':
                 workstation.record_interaction(db,user,data['lead'],data['channel'],data['direction'],data['outcome'],data['happened'],data['note'],data['attested'])
+            elif self.path=='/api/email-campaign':
+                emaildesk.campaign_create(db,user,data['title'],data['service'],data['template'])
+            elif self.path=='/api/email-draft':
+                emaildesk.create_draft(db,user,data['campaign'],data['lead'],data['mode'])
+            elif self.path=='/api/email-edit':
+                emaildesk.edit(db,user,data['draft'],data['revision'],data['subject'],data['body'],data['note'])
+            elif self.path=='/api/email-transition':
+                emaildesk.transition(db,user,data['draft'],data['revision'],data['action'],data['note'],data.get('attested',False))
+            elif self.path=='/api/email-schedule':
+                emaildesk.schedule(db,user,data['draft'],data['revision'],data['due'],data['note'])
+            elif self.path=='/api/email-reply':
+                emaildesk.record_reply(db,user,data['draft'],data['classification'],data['stop'],data['happened'],data['note'],data['attested'])
             elif self.path=='/api/assign':
                 identity.assign(db,user,data['lead'],data['member'],data['due'],data['reason'])
             elif self.path=='/api/review':

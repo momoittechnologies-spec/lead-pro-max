@@ -11,21 +11,21 @@ async function api(path,body){
 function signIn(){
  state=null;submitAction=null;view='overview';workDate=null;
  if($('modal').open)$('modal').close();
- for(const id of ['metrics','recent','history','columns','members','services','campaigns','qual-summary','rubric-weights','qual-cards','fields','work-metrics','work-calendar','work-assignments','work-tasks','work-team','work-interactions'])$(id).replaceChildren();
+ for(const id of ['metrics','recent','history','columns','members','services','campaigns','qual-summary','rubric-weights','qual-cards','fields','work-metrics','work-calendar','work-assignments','work-tasks','work-team','work-interactions','email-metrics','email-campaigns','email-drafts','email-reply-stats'])$(id).replaceChildren();
  for(const id of ['who','welcome','notice','company-name','ideal-client','worker-detail','worker-sidebar','rubric-version','rubric-threshold','modal-title','form-error','work-date-filter'])$(id).textContent='';
- $('search').value='';$('qual-filter').value='ALL';$('work-filter').value='ALL';$('office').hidden=true;$('login').hidden=false;$('login-form').reset()
+ $('search').value='';$('qual-filter').value='ALL';$('work-filter').value='ALL';$('email-state-filter').value='ALL';$('email-campaign-filter').replaceChildren(new Option('All campaigns','ALL'));$('office').hidden=true;$('login').hidden=false;$('login-form').reset()
 }
 async function refresh(){try{state=await api('office');$('office').hidden=false;$('login').hidden=true;render()}catch(e){if(e.status===401)signIn();else $('notice').textContent=e.message}}
 $('login-form').addEventListener('submit',async e=>{e.preventDefault();$('login-error').textContent='';try{await api('login',Object.fromEntries(new FormData(e.target)));e.target.reset();await refresh()}catch(err){$('login-error').textContent=err.message}});
 $('logout').onclick=async()=>{try{await api('logout',{});signIn()}catch(e){$('notice').textContent=e.message}};
-function setView(v){view=v;for(const id of ['overview','research','board','qualification','workstation','team','activity'])$(id).hidden=id!==v;const titles={overview:'Overview',research:'AI Research Department',board:'Lead intelligence',qualification:'Qualification centre',workstation:'Daily workstation',team:'Workforce',activity:'Activity log'};$('title').textContent=titles[v];document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===v))}
+function setView(v){view=v;for(const id of ['overview','research','board','qualification','workstation','email','team','activity'])$(id).hidden=id!==v;const titles={overview:'Overview',research:'AI Research Department',board:'Lead intelligence',qualification:'Qualification centre',workstation:'Daily workstation',email:'Email intelligence',team:'Workforce',activity:'Activity log'};$('title').textContent=titles[v];document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===v))}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>setView(b.dataset.view));
-function render(){const {user,leads,team,activity}=state;const hr=user.role==='HR';const canTeam=managers.includes(user.role)||hr;for(const b of document.querySelectorAll('nav button'))b.hidden=(hr&&['board','activity','qualification'].includes(b.dataset.view))||(!canTeam&&b.dataset.view==='team')||(!state.research&&b.dataset.view==='research')||(!state.workstation&&b.dataset.view==='workstation');
- if(hr&&['board','activity','qualification'].includes(view)||!canTeam&&view==='team'||!state.research&&view==='research'||!state.workstation&&view==='workstation')view='overview';
+function render(){const {user,leads,team,activity}=state;const hr=user.role==='HR';const canTeam=managers.includes(user.role)||hr;for(const b of document.querySelectorAll('nav button'))b.hidden=(hr&&['board','activity','qualification'].includes(b.dataset.view))||(!canTeam&&b.dataset.view==='team')||(!state.research&&b.dataset.view==='research')||(!state.workstation&&b.dataset.view==='workstation')||(!state.email&&b.dataset.view==='email');
+ if(hr&&['board','activity','qualification'].includes(view)||!canTeam&&view==='team'||!state.research&&view==='research'||!state.workstation&&view==='workstation'||!state.email&&view==='email')view='overview';
  $('who').textContent=user.name+' · '+roles[user.role];$('welcome').textContent='Welcome, '+user.name.split(' · ')[0];
  const metrics=hr?[['Team members',team.length],['Active members',team.filter(x=>x.active).length]]:[['Organisations',leads.length],['Research queued',leads.filter(x=>x.permission!=='BLOCKED'&&state.reports?.[x.id]?.state==='QUEUED').length],['Assigned',leads.filter(x=>x.member_id).length],['Ready for handover',leads.filter(x=>state.qualification?.items[x.id]?.status==='READY_FOR_HANDOVER').length],['Sales handovers',leads.filter(x=>x.stage==='HANDOVER').length]];
  $('metrics').replaceChildren(...metrics.map(([name,n])=>{const c=el('div',undefined,'metric');c.append(el('small',name),el('strong',n));return c}));
- events($('recent'),activity.slice(0,6));events($('history'),activity);renderBoard();renderTeam();renderResearch();renderQualification();renderWorkstation();setView(view);
+ events($('recent'),activity.slice(0,6));events($('history'),activity);renderBoard();renderTeam();renderResearch();renderQualification();renderWorkstation();renderEmail();setView(view);
 }
 function events(root,items){root.replaceChildren();if(!items.length)root.append(el('p','No activity recorded yet.','empty'));for(const a of items){const d=el('div',undefined,'event');d.append(el('strong',a.event.replaceAll('_',' ')),el('p',a.detail),el('small',a.actor+' · '+new Date(a.created*1000).toLocaleString()));root.append(d)}}
 $('search').oninput=renderBoard;
@@ -260,5 +260,97 @@ function logInteraction(a){
 $('work-refresh').onclick=refresh;
 $('work-filter').onchange=renderWorkTasks;
 $('work-show-all').onclick=()=>{workDate=null;renderWorkstation()};
+
+const emailStates={QUEUED:'Queued for local AI',RUNNING:'Generating',DRAFT:'Draft',SUBMITTED:'Awaiting approval',RETURNED:'Returned for revision',APPROVED:'Content approved',ERROR:'Generation error',CANCELLED:'Cancelled'};
+function renderEmail(){
+ const e=state.email,manager=managers.includes(state.user.role);
+ for(const id of ['email-metrics','email-campaigns','email-drafts','email-reply-stats'])$(id).replaceChildren();
+ const old=$('email-campaign-filter').value;
+ $('email-campaign-filter').replaceChildren(new Option('All campaigns','ALL'));
+ $('email-new-campaign').hidden=!manager;
+ if(!e)return;
+ for(const c of e.campaigns)$('email-campaign-filter').append(new Option(c.title,c.id));
+ $('email-campaign-filter').value=e.campaigns.some(c=>c.id===old)?old:'ALL';
+ $('email-new-campaign').disabled=!e.services.length;
+ $('email-new-draft').disabled=!e.campaigns.length||!state.workstation?.assignments.length;
+ const ds=e.drafts;
+ for(const [label,count] of [['Draft records',ds.length],['AI queued / running',ds.filter(d=>['QUEUED','RUNNING'].includes(d.state)).length],['Awaiting approval',ds.filter(d=>d.state==='SUBMITTED').length],['Content approved',ds.filter(d=>d.state==='APPROVED'&&d.permission_current).length],['Recorded replies',ds.reduce((a,d)=>a+d.replies.length,0)]]){
+  const m=el('div',undefined,'metric');m.append(el('small',label),el('strong',count));$('email-metrics').append(m)
+ }
+ for(const c of e.campaigns){
+  const box=el('article',undefined,'panel campaign-card');box.append(el('span',e.templates[c.template],'tag'),el('h3',c.title),el('p',c.service+' · '+c.company));
+  const stats=el('div',undefined,'work-stat-grid');for(const [label,n] of [['Drafts',c.draft_count],['AI pending',c.queued],['Awaiting review',c.review],['Approved',c.approved],['Replies',c.replies]]){const d=el('div');d.append(el('strong',n),el('small',label));stats.append(d)}box.append(stats,button('View drafts',()=>{$('email-campaign-filter').value=c.id;renderEmailDrafts()}));$('email-campaigns').append(box)
+ }
+ workEmpty($('email-campaigns'),e.campaigns,manager?'Create a campaign using one of your service profiles.':'No email campaigns have been created by your manager.');
+ for(const [key,label] of Object.entries(e.reply_labels)){const item=el('div');item.append(el('strong',ds.reduce((n,d)=>n+d.replies.filter(r=>r.classification===key).length,0)),el('small',label));$('email-reply-stats').append(item)}
+ renderEmailDrafts()
+}
+function renderEmailDrafts(){
+ const e=state?.email,root=$('email-drafts');root.replaceChildren();if(!e)return;
+ const campaign=$('email-campaign-filter').value,filter=$('email-state-filter').value;
+ const ds=e.drafts.filter(d=>(campaign==='ALL'||d.campaign_id===campaign)&&(filter==='ALL'||d.state===filter));
+ for(const d of ds){
+  const box=el('article',undefined,'panel qual-card email-card');const tags=el('div',undefined,'service-tags');
+  tags.append(el('span',emailStates[d.state],d.state==='APPROVED'&&d.permission_current?'tag ready':['CANCELLED','ERROR'].includes(d.state)?'tag warn':'tag'),el('span',d.mode==='QWEN'?'Local Qwen':'Template','tag'));
+  box.append(tags,el('h3',d.lead_name),el('small',d.source+' · '+d.assignee_name),el('p',d.campaign_title+' · '+d.service),el('strong',d.subject||'Draft not prepared'),el('p',d.body?d.body.slice(0,160)+(d.body.length>160?'…':''):d.last_note,'email-preview'),el('small',d.permission_current?'Reviewed permission recorded':'Contact permission not currently approved'),el('small',d.replies.length+' recorded replies'+(d.followup_task?' · Follow-up task '+humanLabel(d.followup_state):'')),button('Open draft',()=>emailDetail(d),'dossier-button'));root.append(box)
+ }
+ workEmpty(root,ds,'No drafts match this view.')
+}
+function emailDetail(d){
+ const e=state.email,manager=managers.includes(state.user.role),current=state.workstation.assignments.some(a=>a.lead_id===d.lead_id&&a.member_id===d.assignee);
+ submitAction=null;const nodes=[el('span',emailStates[d.state],'tag'),el('p',d.mode==='QWEN'?'Model-assisted text is unverified. Review every claim.':'Reusable template · editable text.'),el('p',d.source+' · '+d.campaign_title+' · '+d.service),el('p','Internal content only; no message is sent.')];
+ const preview=el('div',undefined,'email-letter');preview.append(el('h3',d.subject||'No subject'),el('p',d.body||d.last_note));nodes.push(preview,el('p','Revision '+d.revision+' · '+d.last_note),el('p',d.permission_current?'Current reviewed permission exists. This does not authorize automated sending.':'Approval and follow-up planning require current reviewed permission evidence.'));
+ const actions=el('div',undefined,'dossier-actions');
+ if(current&&d.state!=='CANCELLED'){
+  if(['DRAFT','RETURNED','ERROR'].includes(d.state))actions.append(button('Edit content',()=>emailEdit(d)));
+  if(['DRAFT','RETURNED'].includes(d.state))actions.append(button('Submit for review',()=>emailTransition(d,'SUBMIT'),'primary'));
+  if(manager&&d.state==='SUBMITTED'){
+    if(d.permission_current)actions.append(button('Approve content',()=>emailTransition(d,'APPROVE'),'primary'));
+    actions.append(button('Return for revision',()=>emailTransition(d,'RETURN')))
+  }
+  if(manager&&d.state==='ERROR'&&d.mode==='QWEN')actions.append(button('Retry local Qwen',()=>emailTransition(d,'RETRY')));
+  if(d.state==='APPROVED'&&d.permission_current&&!d.followup_task)actions.append(button('Plan follow-up task',()=>emailSchedule(d),'primary'));
+  if(manager)actions.append(button('Cancel draft',()=>emailTransition(d,'CANCEL'),'danger'));
+ }
+ if(current)actions.append(button('Record response',()=>emailReply(d)));
+ nodes.push(actions);
+ if(d.followup_task)nodes.push(el('p','Follow-up in Daily workstation: '+humanLabel(d.followup_state)));
+ nodes.push(el('h3','Response records'));
+ if(!d.replies.length)nodes.push(el('p','No recorded responses.','empty'));
+ for(const r of d.replies){const a=el('div',undefined,'event');a.append(el('strong',e.reply_labels[r.classification]),el('small',r.actor_name+' · '+istStamp(r.happened_at)),el('p',r.note));nodes.push(a)}
+ nodes.push(el('h3','Revision & approval history'));
+ for(const h of d.history){const item=el('details',undefined,'email-history');item.append(el('summary',humanLabel(h.event)+' · Revision '+h.revision+' · '+h.actor_name),el('small',istStamp(h.created)),el('p',h.note));if(h.subject){item.append(el('strong',h.subject),el('p',h.body,'email-preview'))}nodes.push(item)}
+ $('modal-title').textContent=d.lead_name+' · Email draft';$('fields').replaceChildren(...nodes);$('form-error').textContent='';$('save-action').hidden=true;if(!$('modal').open)$('modal').showModal()
+}
+function emailEdit(d){
+ const sub=field('subject','Subject'),body=field('body','Plain-text body','textarea');sub.querySelector('input').value=d.subject;sub.querySelector('input').maxLength=160;body.querySelector('textarea').value=d.body;body.querySelector('textarea').maxLength=1800;body.className='email-editor';
+ openForm('Edit email draft',[el('p','Verify the company and service. No personal contacts, links, HTML, invented requirements or promises.'),sub,body,field('note','Reason for revision','textarea')],p=>api('email-edit',{...p,draft:d.id,revision:d.revision}))
+}
+function emailTransition(d,action){
+ const labels={SUBMIT:'Submit draft',APPROVE:'Approve content only',RETURN:'Return for revision',CANCEL:'Cancel email preparation',RETRY:'Retry local generation'};
+ const fields=[el('p',action==='APPROVE'?'Content approval only. No email will be sent. Check every statement and the current reviewed permission.':action==='CANCEL'?'Cancels this plan and its unfinished linked follow-up task.':'Internal workflow; no email delivery.'),field('note','Review note','textarea')];
+ if(['SUBMIT','APPROVE'].includes(action))fields.push(field('attested','Content check','select',[['no','Not checked'],['yes','I checked the facts and redacted wording']]));
+ openForm(labels[action],fields,p=>api('email-transition',{draft:d.id,revision:d.revision,action,note:p.note,attested:p.attested==='yes'}))
+}
+function emailSchedule(d){
+ const due=field('due','Due date and time (IST)','datetime-local');due.querySelector('input').value=state.workstation.now_local;
+ openForm('Plan internal follow-up',[el('p','Creates a review task in Daily workstation, not a scheduled delivery.'),due,field('note','Review instructions','textarea')],p=>api('email-schedule',{...p,draft:d.id,revision:d.revision}))
+}
+function emailReply(d){
+ const when=field('happened','Time of completed response (IST)','datetime-local');when.querySelector('input').value=state.workstation.now_local;
+ openForm('Record redacted response',[el('p','Only record a response that actually occurred, or a fictional reply for synthetic records. A reply does not confirm a purchase or authorize contact. If a stop request is unclear, hold for review. Possible stop wording also causes a review hold, even if No is selected.'),field('classification','Human classification','select',Object.entries(state.email.reply_labels)),field('stop','Does the reply ask to stop contact?','select',[['UNCERTAIN','Unclear — hold for review'],['YES','Yes — block contact'],['NO','No — checked manually']]),when,field('note','Redacted response summary','textarea'),field('attested','Declaration','select',[['no','Not confirmed'],['yes','I reviewed the response and removed personal information']])],p=>api('email-reply',{...p,draft:d.id,attested:p.attested==='yes'}))
+}
+$('email-new-campaign').onclick=()=>openForm('New service campaign',[field('title','Campaign name'),field('service','Company service','select',state.email.services.map(s=>[s,s])),field('template','Reusable template','select',Object.entries(state.email.templates)),el('p','One service and template per campaign. The company and service are snapshotted; existing drafts are not overwritten.')],p=>api('email-campaign',p));
+$('email-new-draft').onclick=()=>{
+ const assignments=state.workstation.assignments,drafts=state.email.drafts,available=state.email.campaigns;
+ if(!assignments.length||!available.length)return;
+ const c=field('campaign','Service campaign','select',available.map(x=>[x.id,x.title]));
+ const chosen=$('email-campaign-filter').value;if(available.some(x=>x.id===chosen))c.querySelector('select').value=chosen;
+ const leads=field('lead','Assigned organisation','select',[]);
+ const update=()=>{const cid=c.querySelector('select').value;const select=leads.querySelector('select');select.replaceChildren();for(const a of assignments.filter(a=>!drafts.some(d=>d.campaign_id===cid&&d.lead_id===a.lead_id&&d.state!=='CANCELLED')))select.append(new Option(a.name+' · '+a.source,a.lead_id));if(!select.options.length)select.append(new Option('No available organisations',''))};
+ c.querySelector('select').onchange=update;update();
+ openForm('Prepare internal email draft',[c,leads,field('mode','Draft preparation','select',[['TEMPLATE','Reusable template — immediate'],['QWEN','Local Qwen — queued for office worker']]),el('p','No contact addresses needed. For local AI, run the matching synthetic or live office worker mode. No delivery service exists.')],p=>api('email-draft',p))
+}
+$('email-refresh').onclick=refresh;$('email-campaign-filter').onchange=renderEmailDrafts;$('email-state-filter').onchange=renderEmailDrafts;
 
 refresh();

@@ -194,3 +194,96 @@ BEGIN
  UPDATE work_task SET state='CANCELLED',last_actor=NULL,last_note='Contact permission requires fresh review',updated_at=unixepoch()
  WHERE workspace=NEW.workspace AND lead_id=NEW.id AND kind='FOLLOW_UP' AND state IN ('OPEN','RETURNED','SUBMITTED');
 END;
+
+-- Phase 6: email preparation only. No recipient addresses, delivery queue or credentials.
+CREATE TABLE IF NOT EXISTS email_campaign (
+ workspace TEXT NOT NULL REFERENCES workspace(id), id TEXT NOT NULL,
+ title TEXT NOT NULL, company TEXT NOT NULL, service TEXT NOT NULL, template TEXT NOT NULL
+ CHECK(template IN ('INTRO','FOLLOW_UP','DISCUSSION')),
+ created_by TEXT NOT NULL, created INTEGER NOT NULL,
+ PRIMARY KEY(workspace,id),
+ FOREIGN KEY(workspace,created_by) REFERENCES member(workspace,id),
+ UNIQUE(workspace,title)
+);
+CREATE TABLE IF NOT EXISTS email_draft (
+ workspace TEXT NOT NULL, id TEXT NOT NULL, campaign_id TEXT NOT NULL, lead_id TEXT NOT NULL,
+ assignee TEXT NOT NULL, created_by TEXT NOT NULL, source TEXT NOT NULL, context TEXT NOT NULL,
+ mode TEXT NOT NULL CHECK(mode IN ('TEMPLATE','QWEN')), state TEXT NOT NULL
+ CHECK(state IN ('QUEUED','RUNNING','DRAFT','SUBMITTED','RETURNED','APPROVED','ERROR','CANCELLED')),
+ subject TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '',
+ revision INTEGER NOT NULL DEFAULT 0, token TEXT, expires INTEGER, attempts INTEGER NOT NULL DEFAULT 0,
+ created INTEGER NOT NULL, updated INTEGER NOT NULL, last_actor TEXT, last_note TEXT NOT NULL,
+ followup_task TEXT,
+ PRIMARY KEY(workspace,id),
+ FOREIGN KEY(workspace,campaign_id) REFERENCES email_campaign(workspace,id),
+ FOREIGN KEY(workspace,lead_id) REFERENCES lead(workspace,id),
+ FOREIGN KEY(workspace,assignee) REFERENCES member(workspace,id),
+ FOREIGN KEY(workspace,created_by) REFERENCES member(workspace,id),
+ FOREIGN KEY(workspace,last_actor) REFERENCES member(workspace,id),
+ FOREIGN KEY(workspace,followup_task) REFERENCES work_task(workspace,id),
+ CHECK((state='RUNNING')=(token IS NOT NULL AND expires IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS email_one_active ON email_draft(workspace,campaign_id,lead_id)
+ WHERE state!='CANCELLED';
+CREATE INDEX IF NOT EXISTS email_queue ON email_draft(workspace,state,source,created);
+CREATE TABLE IF NOT EXISTS email_event (
+ id INTEGER PRIMARY KEY, workspace TEXT NOT NULL, draft_id TEXT NOT NULL,
+ event TEXT NOT NULL, actor TEXT, note TEXT NOT NULL, revision INTEGER NOT NULL,
+ subject TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL,
+ FOREIGN KEY(workspace,draft_id) REFERENCES email_draft(workspace,id),
+ FOREIGN KEY(workspace,actor) REFERENCES member(workspace,id)
+);
+CREATE TABLE IF NOT EXISTS email_reply (
+ workspace TEXT NOT NULL, id TEXT NOT NULL, draft_id TEXT NOT NULL, interaction_id TEXT NOT NULL,
+ classification TEXT NOT NULL CHECK(classification IN ('INTERESTED','QUESTION','NOT_INTERESTED','OTHER','OPT_OUT','UNCERTAIN')),
+ PRIMARY KEY(workspace,id), UNIQUE(workspace,interaction_id),
+ FOREIGN KEY(workspace,draft_id) REFERENCES email_draft(workspace,id),
+ FOREIGN KEY(workspace,interaction_id) REFERENCES interaction(workspace,id)
+);
+CREATE TRIGGER IF NOT EXISTS email_created_event AFTER INSERT ON email_draft
+BEGIN
+ INSERT INTO email_event(workspace,draft_id,event,actor,note,revision,subject,body,created)
+ VALUES(NEW.workspace,NEW.id,'CREATED',NEW.last_actor,NEW.last_note,NEW.revision,NEW.subject,NEW.body,NEW.updated);
+END;
+CREATE TRIGGER IF NOT EXISTS email_change_event AFTER UPDATE ON email_draft
+WHEN OLD.state<>NEW.state OR OLD.revision<>NEW.revision OR OLD.followup_task IS NOT NEW.followup_task
+BEGIN
+ INSERT INTO email_event(workspace,draft_id,event,actor,note,revision,subject,body,created)
+ VALUES(NEW.workspace,NEW.id,CASE WHEN OLD.state<>NEW.state THEN NEW.state WHEN OLD.revision<>NEW.revision THEN 'EDITED' ELSE 'FOLLOW_UP_PLANNED' END,
+ NEW.last_actor,NEW.last_note,NEW.revision,NEW.subject,NEW.body,NEW.updated);
+END;
+CREATE TRIGGER IF NOT EXISTS email_assignment_deleted AFTER DELETE ON assignment
+BEGIN
+ UPDATE email_draft SET state='CANCELLED',token=NULL,expires=NULL,last_actor=NULL,last_note='Assignment ended',updated=unixepoch()
+ WHERE workspace=OLD.workspace AND lead_id=OLD.lead_id AND assignee=OLD.member_id AND state!='CANCELLED';
+END;
+CREATE TRIGGER IF NOT EXISTS email_assignment_changed AFTER UPDATE OF member_id ON assignment
+WHEN NEW.member_id<>OLD.member_id
+BEGIN
+ UPDATE email_draft SET state='CANCELLED',token=NULL,expires=NULL,last_actor=NULL,last_note='Assignment changed',updated=unixepoch()
+ WHERE workspace=OLD.workspace AND lead_id=OLD.lead_id AND assignee=OLD.member_id AND state!='CANCELLED';
+END;
+CREATE TRIGGER IF NOT EXISTS email_lead_restricted AFTER UPDATE OF permission,stage ON lead
+WHEN NEW.permission='BLOCKED' OR NEW.stage='HANDOVER' OR (OLD.permission='APPROVED' AND NEW.permission='UNKNOWN')
+BEGIN
+ UPDATE email_draft SET state='CANCELLED',token=NULL,expires=NULL,last_actor=NULL,last_note='Lead restriction or permission review changed',updated=unixepoch()
+ WHERE workspace=NEW.workspace AND lead_id=NEW.id AND state!='CANCELLED';
+END;
+CREATE TRIGGER IF NOT EXISTS email_cancel_followup AFTER UPDATE OF state ON email_draft
+WHEN NEW.state='CANCELLED' AND OLD.state!='CANCELLED' AND NEW.followup_task IS NOT NULL
+BEGIN
+ UPDATE work_task SET state='CANCELLED',last_actor=NULL,last_note='Email plan cancelled',updated_at=unixepoch()
+ WHERE workspace=NEW.workspace AND id=NEW.followup_task AND state IN ('OPEN','RETURNED','SUBMITTED');
+END;
+-- New qualification rubric versions invalidate previously approved email plans.
+CREATE TRIGGER IF NOT EXISTS email_policy_inserted AFTER INSERT ON qualification_policy
+BEGIN
+ UPDATE email_draft SET state='CANCELLED',token=NULL,expires=NULL,last_actor=NULL,last_note='Qualification policy changed',updated=unixepoch()
+ WHERE workspace=NEW.workspace AND state='APPROVED';
+END;
+CREATE TRIGGER IF NOT EXISTS email_policy_changed AFTER UPDATE OF version ON qualification_policy
+WHEN NEW.version<>OLD.version
+BEGIN
+ UPDATE email_draft SET state='CANCELLED',token=NULL,expires=NULL,last_actor=NULL,last_note='Qualification policy changed',updated=unixepoch()
+ WHERE workspace=NEW.workspace AND state='APPROVED';
+END;

@@ -1,6 +1,6 @@
 # LEAD PRO MAX · MOMO IT TECHNOLOGIES
 
-Phase 5 local marketing workstation, qualification and research pilot. No paid API or package installation needed. The office portal remains a localhost development environment, not a production service.
+Phase 6 local email intelligence, marketing workstation, qualification and research pilot. No paid API or package installation needed. The office portal remains a localhost development environment, not a production service.
 
 ## Start on Windows
 
@@ -53,9 +53,23 @@ Website evidence is a manually entered public URL and redacted observation/excer
 
 Reassignment, deactivation, handover and contact blocking cancel open, returned or submitted work. Approved tasks remain historical. A new permission review requirement cancels active follow-up planning tasks. Do not record actual customer contacts, patient information or sensitive correspondence in this sandbox. Use synthetic test records and redacted business facts only.
 
+## Try Phase 6 · Email intelligence
+
+Use fictional organisations and redacted text in this sandbox.
+
+1. On **AI Research → Company intelligence**, confirm the service profile. Create or reuse a fictional executive and assign a synthetic lead from Lead intelligence.
+2. Open **Email intelligence** as a manager. Create a service campaign, selecting one of the profile's services and a reusable template (Introduction, Neutral follow-up or Service discussion). The campaign stores its own company/service/template snapshot. All drafts in a campaign use this snapshot; changing the company profile does not rewrite older campaigns.
+3. Select **+ Draft**, choose the campaign and assigned organisation. Template mode is immediate and requires no model. Local Qwen mode queues a generation job. For a synthetic lead, start the existing `Start-Research.cmd` worker during office hours or run `python worker.py --mode local-ai --once --after-hours-demo` for a single synthetic test outside office hours. For real organisation-level records (if already approved for the research pilot), the existing `--mode live` worker processes Qwen jobs only during 09:00–17:00 IST. Do not start two workers. Refresh the portal after a generation finishes. AI text is unverified and must be reviewed; invalid/incomplete model outputs fail closed with an error. A manager can retry it or the owner can write a manual draft.
+4. Open a draft, verify the wording and edit it if necessary. Submit for review with a content attestation. A manager can return the draft or approve its exact revision only when the current qualification review includes documented contact permission. For a fictional lead, record synthetic permission evidence in Qualification, then select it in Review and score. Content approval is internal; it never grants a sending authorization. Managers can also prepare drafts for assigned executives and review those drafts.
+5. An approved draft can create one linked internal follow-up task (IST due time). Find it in Daily workstation; reschedule, submit and review there. No email is scheduled for actual delivery. Cancellation, reassignment, handover, permission withdrawal, policy change (approved drafts) or opt-out cancel affected draft plans and open linked tasks.
+6. Record a fictional response with a redacted note, human classification, explicit stop-request decision and actual/simulated response time. A confirmed opt-out overrides other categories and atomically logs evidence, blocks the organisation, removes its assignment and cancels all active work. Unclear/declined responses and possible stop wording cancel preparation and reset reviewed permission for fresh human assessment. Interest and questions do not promote a lead or grant permission. The keyword hint is intentionally limited (some English and Telugu phrases), is not a comprehensive opt-out classifier, and cannot substitute for human interpretation. All response labels are human-entered except the conservative hold/stop overrides.
+7. Review the service campaign cards, draft queue and human-recorded reply counts. Draft history retains content revisions and actor/time; cancelled records remain visible to managers. Metrics are preparation activity, not email deliverability, opens, clicks, conversion or revenue.
+
+The Email Intelligence module has **no SMTP, mailbox synchronization, mail credentials, delivery endpoint, recipient address collection or tracking**. Actual messaging remains disabled, including for approved drafts. The local Qwen integration uses the existing fixed loopback endpoint and office-hours worker. The model sees only provider/service, organisation name, template and structured industry context, not private messages, personal data or raw websites. Real-world model quality has not been validated. All 3 templates are reusable internal starting points, not calibrated sales copy. User-entered text must be redacted; basic checks reject obvious links, email addresses and markup but cannot ensure privacy or factual accuracy. Sales closers retain their separate handover workflow; HR does not receive email data.
+
 ## Developer checks
 
-Run `python -m unittest -v` from this folder. The tests use temporary or in-memory data, mocked model responses and local HTTP only. Browser rendering could not be smoke-tested in the development environment. JavaScript syntax was checked.
+Run `python -m unittest -v` from this folder. The tests use temporary or in-memory data, mocked model responses and local HTTP only. Browser rendering could not be smoke-tested in the development environment because the Chromium executable is missing. JavaScript syntax and HTML element IDs were checked.
 
 ## Boundaries
 

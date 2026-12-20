@@ -114,3 +114,36 @@ class ResearchHTTP(unittest.TestCase):
         h,hc,office=self.login('hr1')
         self.assertIsNone(office['workstation'])
         self.assertEqual(self.req('/api/task-create',task,h,hc)[0],403)
+
+    def test_email_department_http(self):
+        c,csrf,office=self.login('ceo')
+        exec_id=next(m['id'] for m in office['team'] if m['username']=='exec1')
+        self.assertEqual(self.req('/api/assign',{'lead':'0','member':exec_id,'due':workstation.day(time.time()),'reason':'Fictional assignment'},c,csrf)[0],200)
+        self.assertEqual(self.req('/api/email-campaign',{'title':'Email test','service':'ERP and CRM','template':'INTRO'},c,csrf)[0],200)
+        e,ec,office=self.login('exec1')
+        cid=office['email']['campaigns'][0]['id']
+        payload={'campaign':cid,'lead':'0','mode':'TEMPLATE'}
+        self.assertEqual(self.req('/api/email-draft',payload,e)[0],403)
+        self.assertEqual(self.req('/api/email-draft',payload,e,ec)[0],200)
+        _,_,raw=self.req('/api/office',cookie=e);d=json.loads(raw)['email']['drafts'][0]
+        act={'draft':d['id'],'revision':d['revision'],'action':'SUBMIT','note':'Sample','attested':True}
+        self.assertEqual(self.req('/api/email-transition',act,e,ec)[0],200)
+        act['action']='APPROVE'
+        self.assertEqual(self.req('/api/email-transition',act,e,ec)[0],403)
+        self.assertEqual(self.req('/api/email-transition',act,c,csrf)[0],403)
+        self.assertEqual(self.req('/api/evidence',{'lead':'0','signal':'PERMISSION','origin':'SYNTHETIC','source_ref':'Fictional reply','excerpt':'Synthetic permission','attested':True},c,csrf)[0],200)
+        _,_,raw=self.req('/api/office',cookie=c);ev=json.loads(raw)['qualification']['items']['0']['evidence'][0]['id']
+        self.assertEqual(self.req('/api/qualify',{'lead':'0','references':{'PERMISSION':ev},'note':'Fictional permission review'},c,csrf)[0],200)
+        self.assertEqual(self.req('/api/email-transition',act,c,csrf)[0],200)
+        self.assertEqual(self.req('/api/email-schedule',{'draft':d['id'],'revision':d['revision'],'due':workstation.local_stamp(time.time()+3600),'note':'Internal review'},e,ec)[0],200)
+        self.assertEqual(self.req('/api/email-reply',{'draft':d['id'],'classification':'QUESTION','stop':'YES','happened':workstation.local_stamp(time.time()),'note':'Fictional opt-out','attested':True},e,ec)[0],200)
+        _,_,raw=self.req('/api/office',cookie=e);self.assertEqual(json.loads(raw)['email']['drafts'],[])
+        _,_,raw=self.req('/api/office',cookie=c);office=json.loads(raw)
+        self.assertEqual(office['email']['drafts'][0]['state'],'CANCELLED')
+        self.assertEqual(office['email']['drafts'][0]['replies'][0]['classification'],'OPT_OUT')
+        self.assertEqual(office['workstation']['tasks'][0]['state'],'CANCELLED')
+        self.assertFalse(office['email']['delivery_enabled'])
+        h,hc,office=self.login('hr1')
+        self.assertIsNone(office['email'])
+        self.assertEqual(self.req('/api/email-draft',payload,h,hc)[0],403)
+        self.assertEqual(self.req('/api/email-send',{'draft':d['id']},c,csrf)[0],404)

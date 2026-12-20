@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from office import connect, ROOT
 import research
+import emaildesk
 
 IST=timezone(timedelta(hours=5,minutes=30))
 def office_open(now=None):
@@ -26,6 +27,14 @@ def step(db,workspace,mode,now=None):
     source='WIKIDATA' if mode=='live' else 'DEMO'
     clock=now or (lambda:int(time.time()))
     research.heartbeat(db,workspace,mode,'CHECKING',clock())
+    draft=emaildesk.claim(db,workspace,mode,clock())
+    if draft:
+        research.heartbeat(db,workspace,mode,'EMAIL_DRAFTING',clock())
+        try: candidate=emaildesk.generate(draft);error=None
+        except Exception as exc: candidate=None;error=error_message(exc)
+        done=emaildesk.finish(db,draft,clock(),candidate,error)
+        research.heartbeat(db,workspace,mode,'IDLE',clock())
+        return ('email draft: '+(error or 'Human review required')) if done else 'email draft lease expired or cancelled'
     job=research.claim_research(db,workspace,source,clock())
     if job:
         research.heartbeat(db,workspace,mode,'ANALYSING',clock())
