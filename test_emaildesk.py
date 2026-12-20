@@ -161,3 +161,10 @@ class EmailDesk(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT permission FROM lead WHERE id='0'").fetchone()[0],'UNKNOWN')
         self.assertEqual(e.view(self.db,self.ceo)['drafts'][0]['replies'][0]['classification'],'UNCERTAIN')
         self.assertTrue(e.possible_stop('దయచేసి సంప్రదించవద్దు'))
+        self.assertTrue(e.possible_stop('Please call cheyyakandi'))
+        self.assertTrue(e.possible_stop('Remove me from your list'))
+        # Safe '&' vs 'and' grounding normalization.
+        job={'company':'MOMO IT TECHNOLOGIES','service':'ERP and CRM','template':'INTRO','name':'Lakeview Clinic','context':'Hospitals'}
+        with patch('research.request_json',return_value={'done':True,'done_reason':'stop','response':json.dumps({'subject':'ERP & CRM','body':'Hello Lakeview Clinic. We are MOMO IT TECHNOLOGIES offering ERP & CRM. Let us know if you wish to stop.'})}):
+            sub,body=e.generate(job)
+            self.assertIn('ERP & CRM',body)

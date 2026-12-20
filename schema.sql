@@ -446,3 +446,22 @@ CREATE INDEX IF NOT EXISTS task_by_lead ON work_task(workspace,lead_id,state);
 CREATE INDEX IF NOT EXISTS email_event_by_draft ON email_event(workspace,draft_id,id DESC);
 CREATE INDEX IF NOT EXISTS review_by_lead_created ON qualification_review(workspace,lead_id,created);
 CREATE INDEX IF NOT EXISTS job_by_ws_kind_state ON job(workspace,kind,state);
+
+-- Phase 10D: local operator feedback for empirical Qwen3:4b quality benchmarking.
+CREATE TABLE IF NOT EXISTS ai_feedback (
+ workspace TEXT NOT NULL REFERENCES workspace(id),
+ id TEXT NOT NULL,
+ target_kind TEXT NOT NULL CHECK(target_kind IN ('RESEARCH','EMAIL_DRAFT')),
+ target_id TEXT NOT NULL,
+ rating TEXT NOT NULL CHECK(rating IN ('USEFUL','NEEDS_EDIT','INACCURATE')),
+ note TEXT NOT NULL DEFAULT '',
+ actor TEXT NOT NULL,
+ created INTEGER NOT NULL,
+ PRIMARY KEY(workspace,id),
+ FOREIGN KEY(workspace,actor) REFERENCES member(workspace,id)
+);
+CREATE INDEX IF NOT EXISTS ai_feedback_by_ws ON ai_feedback(workspace,target_kind,rating);
+CREATE TRIGGER IF NOT EXISTS ai_feedback_immutable_u BEFORE UPDATE ON ai_feedback
+BEGIN SELECT RAISE(ABORT,'Immutable AI feedback ledger'); END;
+CREATE TRIGGER IF NOT EXISTS ai_feedback_immutable_d BEFORE DELETE ON ai_feedback
+BEGIN SELECT RAISE(ABORT,'Immutable AI feedback ledger'); END;

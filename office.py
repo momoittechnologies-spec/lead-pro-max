@@ -260,6 +260,10 @@ class Handler(BaseHTTPRequestHandler):
                     research.create_campaign(db,user,data['title'],data['sector'],data['source'],data['limit_count'])
                 elif self.path=='/api/research-retry':
                     research.retry_research(db,user,data['lead'])
+                elif self.path=='/api/manual-lead':
+                    research.manual_lead(db,user,data['name'],data['synthetic'],data['source_ref'],data['evidence'])
+                elif self.path=='/api/ai-feedback':
+                    research.ai_feedback(db,user,data['target_kind'],data['target_id'],data['rating'],data.get('note',''))
                 elif self.path=='/api/qualification-policy':
                     qualification.save_policy(db,user,data['weights'],data['threshold'])
                 elif self.path=='/api/evidence':
