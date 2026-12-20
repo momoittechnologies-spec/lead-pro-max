@@ -50,3 +50,8 @@
 #command-content>.command-panel{margin-bottom:16px}
 @media(max-width:1100px){.command-highlights{grid-template-columns:repeat(2,minmax(0,1fr))}.command-hero{align-items:flex-start;flex-direction:column}.command-alerts{grid-template-columns:1fr}}
 @media(max-width:720px){.command-split,.command-departments{grid-template-columns:1fr}.command-hero{padding:18px}.command-controls label{flex:1}.command-highlights{gap:8px}.command-kpi{padding:12px}.command-alert{flex-wrap:wrap}}
+/* Phase 10E: SVG trend chart, word count hint, print summary */
+.trend-svg{width:100%;height:auto;max-height:190px;display:block;margin:14px 0 8px}
+.word-hint{font-size:12px;color:#526879;margin-top:4px}.word-hint.warn{color:#9a4c08;font-weight:600}
+.print-banner{display:none}
+@media print{aside,header,#notice,#command,#overview,#research,#board,#qualification,#email,#workstation,#sales,#team,#activity,footer,#close-modal,#modal-back,#save-action,.dossier-actions{display:none!important}dialog#modal{position:static;border:0;box-shadow:none;width:100%;max-height:none;padding:0;display:block!important}.print-banner{display:block;font-weight:700;border-bottom:2px solid #152243;padding-bottom:8px;margin-bottom:14px}}

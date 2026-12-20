@@ -1,9 +1,11 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const el=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n};
-let state=null,view='overview',submitAction=null,workDate=null,commandRequest=0;
+let state=null,view='overview',submitAction=null,workDate=null,commandRequest=0,modalBackFn=null;
 const roles={CEO:'CEO',HR:'Human resources',HEAD:'Marketing head',SUPERVISOR:'Supervisor',EXECUTIVE:'Marketing executive',SALES:'Sales closer'};
 const managers=['CEO','HEAD','SUPERVISOR'];
+const plusMinutesLocal=(sec,mins=15)=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date((sec+mins*60)*1000)).replace(' ','T');
+const plusDaysIso=(sec,days=30)=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date((sec+days*86400)*1000));
 async function api(path,body){
  const opt=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':state?.user.csrf||''},body:JSON.stringify(body)};
  const r=await fetch('/api/'+path,opt);const data=await r.json();if(!r.ok){const e=new Error(data.error||'Request failed');e.status=r.status;throw e}return data;
@@ -15,10 +17,10 @@ function signIn(){
  for(const id of ['who','welcome','notice','company-name','ideal-client','worker-detail','worker-sidebar','rubric-version','rubric-threshold','modal-title','form-error','work-date-filter'])$(id).textContent='';
  $('search').value='';$('qual-filter').value='ALL';$('work-filter').value='ALL';$('email-state-filter').value='ALL';$('sales-source-filter').value='ALL';$('sales-stage-filter').value='ALL';$('email-campaign-filter').replaceChildren(new Option('All campaigns','ALL'));$('office').hidden=true;$('login').hidden=false;$('login-form').reset()
 }
-async function refresh(){try{const first=!state;state=await api('office');if(first&&state.user.role==='CEO')view='command';$('office').hidden=false;$('login').hidden=true;render()}catch(e){if(e.status===401)signIn();else $('notice').textContent=e.message}}
+async function refresh(){try{const first=!state;state=await api('office');if(first){const h=location.hash.replace(/^#\/?/,'');if(['command','overview','research','board','qualification','workstation','email','sales','team','activity'].includes(h))view=h;else if(state.user.role==='CEO')view='command'}$('office').hidden=false;$('login').hidden=true;render()}catch(e){if(e.status===401)signIn();else $('notice').textContent=e.message}}
 $('login-form').addEventListener('submit',async e=>{e.preventDefault();$('login-error').textContent='';try{await api('login',Object.fromEntries(new FormData(e.target)));e.target.reset();await refresh()}catch(err){$('login-error').textContent=err.message}});
 $('logout').onclick=async()=>{try{await api('logout',{});signIn()}catch(e){$('notice').textContent=e.message}};
-function setView(v){if(v==='command'&&state?.user.role!=='CEO')v='overview';view=v;for(const id of ['command','overview','research','board','qualification','workstation','email','sales','team','activity'])$(id).hidden=id!==v;const titles={command:'CEO Command Centre',overview:'Overview',research:'AI Research Department',board:'Lead intelligence',qualification:'Qualification centre',workstation:'Daily workstation',email:'Email intelligence',sales:'Sales closing',team:'Workforce',activity:'Activity log'};$('title').textContent=titles[v];document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===v));if(v==='command')loadCommand();else commandRequest++}
+function setView(v){if(v==='command'&&state?.user.role!=='CEO')v='overview';view=v;if(location.hash!=='#/'+v)history.replaceState(null,'','#/'+v);for(const id of ['command','overview','research','board','qualification','workstation','email','sales','team','activity'])$(id).hidden=id!==v;const titles={command:'CEO Command Centre',overview:'Overview',research:'AI Research Department',board:'Lead intelligence',qualification:'Qualification centre',workstation:'Daily workstation',email:'Email intelligence',sales:'Sales closing',team:'Workforce',activity:'Activity log'};$('title').textContent=titles[v];document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===v));if(v==='command')loadCommand();else commandRequest++}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>setView(b.dataset.view));
 function render(){const {user,leads,team,activity}=state;const hr=user.role==='HR';const canTeam=managers.includes(user.role)||hr;for(const b of document.querySelectorAll('nav button'))b.hidden=(b.dataset.view==='command'&&user.role!=='CEO')||(hr&&['board','activity','qualification'].includes(b.dataset.view))||(!canTeam&&b.dataset.view==='team')||(!state.research&&b.dataset.view==='research')||(!state.workstation&&b.dataset.view==='workstation')||(!state.email&&b.dataset.view==='email')||(!state.sales&&b.dataset.view==='sales');
  if(view==='command'&&user.role!=='CEO'||hr&&['board','activity','qualification'].includes(view)||!canTeam&&view==='team'||!state.research&&view==='research'||!state.workstation&&view==='workstation'||!state.email&&view==='email'||!state.sales&&view==='sales')view='overview';
@@ -27,13 +29,17 @@ function render(){const {user,leads,team,activity}=state;const hr=user.role==='H
  $('metrics').replaceChildren(...metrics.map(([name,n])=>{const c=el('div',undefined,'metric');c.append(el('small',name),el('strong',n));return c}));
  events($('recent'),activity.slice(0,6));events($('history'),activity);renderBoard();renderTeam();renderResearch();renderQualification();renderWorkstation();renderEmail();renderSales();setView(view);
 }
-function events(root,items){root.replaceChildren();if(!items.length)root.append(el('p','No activity recorded yet.','empty'));for(const a of items){const d=el('div',undefined,'event');d.append(el('strong',a.event.replaceAll('_',' ')),el('p',a.detail),el('small',a.actor+' · '+new Date(a.created*1000).toLocaleString()));root.append(d)}}
+function events(root,items){root.replaceChildren();if(!items.length)root.append(el('p','No activity recorded yet.','empty'));for(const a of items){const d=el('div',undefined,'event');d.append(el('strong',a.event.replaceAll('_',' ')),el('p',a.detail),el('small',a.actor+' · '+istStamp(a.created)));root.append(d)}}
 $('search').oninput=renderBoard;
 function renderBoard(){if(!state)return;const {user,leads}=state;$('columns').replaceChildren();const term=$('search').value.toLowerCase();for(const [stage,label] of [['RESEARCH','Research'],['REVIEW','Human review'],['HANDOVER','Handover']]){const items=leads.filter(l=>l.stage===stage&&l.name.toLowerCase().includes(term));const col=el('div',undefined,'column');const head=el('h3',label);head.append(el('span',items.length,'count'));col.append(head);if(!items.length)col.append(el('p','No organisations here.','empty'));for(const l of items){const c=el('article',undefined,'card');c.append(el('span',qualLabel(state.qualification.items[l.id]?.status),qualClass(state.qualification.items[l.id]?.status)),el('h3',l.name),el('p','Source: '+l.source+' · '+(state.reports?.[l.id]?.state||'No evidence queued')),el('p',state.qualification.items[l.id]?.handover?'Sales: '+state.qualification.items[l.id].handover.sales_name:l.assigned_to?'Assigned to '+l.assigned_to+' · Due '+l.due:'Unassigned'));if(l.reason)c.append(el('p',l.reason));if(state.reports?.[l.id]){const b=el('button','View research dossier');b.className='dossier-button';b.onclick=()=>dossier(l);c.append(b)}if(l.permission!=='BLOCKED'&&l.stage!=='HANDOVER'&&managers.includes(user.role)){const b=el('button','Assign executive');b.onclick=()=>assignment(l);c.append(b)}if(l.permission!=='BLOCKED'&&l.stage!=='HANDOVER'&&(managers.includes(user.role)||user.role==='EXECUTIVE')){const b=el('button','Add research note');b.onclick=()=>review(l);c.append(b)}const q=el('button','Qualification dossier');q.onclick=()=>qualificationDossier(l);c.append(q);col.append(c)}$('columns').append(col)}}
-function renderTeam(){const {user,team}=state;$('members').replaceChildren();$('add-member').hidden=!['CEO','HR'].includes(user.role);for(const m of team){const c=el('article',undefined,'person');c.append(el('div',m.name.slice(0,2).toUpperCase(),'avatar'),el('h3',m.name),el('p',roles[m.role]+' · '+m.username),el('span',m.active?'Active':'Inactive','tag'));if(['CEO','HR'].includes(user.role)&&m.role!=='CEO'){const b=el('button',m.active?'Deactivate':'Reactivate');b.onclick=()=>openForm(b.textContent+' '+m.name,[],async()=>api('member-active',{member:m.id,active:!m.active}));c.append(b)}$('members').append(c)}}
+function renderTeam(){const {user,team}=state;$('members').replaceChildren();$('add-member').hidden=!['CEO','HR'].includes(user.role);$('workspace-policy-btn').hidden=user.role!=='CEO';for(const m of team){const c=el('article',undefined,'person');c.append(el('div',m.name.slice(0,2).toUpperCase(),'avatar'),el('h3',m.name),el('p',roles[m.role]+' · '+m.username),el('span',(m.active?'Active':'Inactive')+(m.active_sessions?' · '+m.active_sessions+' session(s)':''),'tag'));if(m.must_change_password)c.append(el('small','Password change required','muted'));if(['CEO','HR'].includes(user.role)&&m.role!=='CEO'&&!(user.role==='HR'&&m.role==='HR')){const b=el('button',m.active?'Deactivate':'Reactivate');b.onclick=()=>{const impact=m.active?['Impact: revokes '+m.active_sessions+' active session(s), removes '+state.leads.filter(l=>l.member_id===m.id).length+' active lead assignment(s), cancels incomplete tasks/drafts, and returns unclosed sales handovers.']:['Restores login access. Assignments must be reassigned manually.'];openForm(b.textContent+' '+m.name,[el('p',impact[0])],async()=>api('member-active',{member:m.id,active:!m.active}))};c.append(b)}if(user.role==='CEO'&&m.role!=='CEO'){const reset=button('Reset password',()=>openForm('Reset password · '+m.name,[el('p','All active sessions for this member will be revoked and they will be flagged to change password.'),field('new_password','Temporary password (12–128 chars)','password')],d=>api('reset-password',{member:m.id,new_password:d.new_password})));const revoke=button('Revoke sessions',()=>openForm('Revoke sessions · '+m.name,[el('p','Immediately signs out '+m.name+' from all browsers.')],()=>api('session-revoke',{member:m.id})));c.append(reset,revoke)}$('members').append(c)}}
+$('workspace-policy-btn').onclick=()=>{const wp=state.workspace_policy||{require_two_person:false,idle_timeout:7200};const two=field('require_two_person','Two-person approval on ORG records','select',[['no','Off — single operator allowed'],['yes','On — preparer cannot self-approve']]);two.querySelector('select').value=wp.require_two_person?'yes':'no';const idle=field('idle_timeout','Idle session timeout (seconds, 300–28800)','number');const n=idle.querySelector('input');n.min=300;n.max=28800;n.value=wp.idle_timeout;openForm('Workspace security policy',[two,idle],d=>api('workspace-policy',{require_two_person:d.require_two_person==='yes',idle_timeout:Number(d.idle_timeout)}))};
+$('change-password').onclick=()=>openForm('Change your password',[el('p','Other browser sessions for your account will be revoked.'),field('current_password','Current password','password'),field('new_password','New password (12–128 chars)','password')],d=>api('change-password',d));
+$('manual-lead-btn').onclick=()=>openForm('Add organisation record',[el('p','Enter an organisation name and public provenance URL (or fictional marker). Do not enter personal emails or phone numbers.'),field('name','Organisation name'),field('synthetic','Data source','select',[['yes','Fictional simulation'],['no','Organisation record']]),field('source_ref','Source URL or fictional reference'),field('evidence','Observed public facts (redacted)','textarea')],d=>api('manual-lead',{name:d.name,synthetic:d.synthetic==='yes',source_ref:d.source_ref,evidence:d.evidence}));
 function field(name,label,type='text',options){const l=el('label',label);let input;if(options){input=el('select');for(const [value,text] of options){const o=el('option',text);o.value=value;input.append(o)}}else if(type==='textarea')input=el('textarea');else{input=el('input');input.type=type}input.name=name;input.required=true;if(name==='password'){input.minLength=12;input.maxLength=128;input.autocomplete='new-password'}if(name==='due'&&type==='date'){input.min=state?.workstation?.today||new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}l.append(input);return l}
-function openForm(title,fields,action){$('save-action').hidden=false;$('modal-title').textContent=title;$('fields').replaceChildren(...fields);$('form-error').textContent='';submitAction=action;if(!$('modal').open)$('modal').showModal()}
-$('close-modal').onclick=()=>$('modal').close();
+function openForm(title,fields,action,backFn=null){modalBackFn=backFn;$('modal-back').hidden=!backFn;$('save-action').hidden=false;$('modal-title').textContent=title;$('fields').replaceChildren(...fields);$('form-error').textContent='';submitAction=action;if(!$('modal').open)$('modal').showModal()}
+$('modal-back').onclick=()=>{if(modalBackFn){const fn=modalBackFn;modalBackFn=null;$('modal-back').hidden=true;fn()}};
+$('close-modal').onclick=()=>{modalBackFn=null;$('modal-back').hidden=true;$('modal').close()};
 $('action-form').onsubmit=async e=>{e.preventDefault();if(!submitAction)return;$('save-action').disabled=true;try{await submitAction(Object.fromEntries(new FormData(e.target)));$('modal').close();$('notice').textContent='Saved successfully.';await refresh()}catch(err){$('form-error').textContent=err.message}finally{$('save-action').disabled=false}};
 $('add-member').onclick=()=>openForm('Add team member',[field('name','Full name'),field('username','Username'),field('role','Role','select',Object.entries(roles).filter(([r])=>r!=='CEO'&&(state.user.role==='CEO'||r!=='HR'))),field('password','Initial password','password')],data=>api('members',data));
 function assignment(l){const options=state.team.filter(x=>x.role==='EXECUTIVE'&&x.active).map(x=>[x.id,x.name]);if(!options.length){$('notice').textContent='Add an active marketing executive before assigning leads.';return}openForm('Assign '+l.name,[field('member','Marketing executive','select',options),field('due','Due date','date'),field('reason','Assignment reason','textarea')],d=>api('assign',{...d,lead:l.id}))}
@@ -60,7 +66,7 @@ function renderResearch(){
   const box=el('article',undefined,'panel campaign-card');const head=el('div',undefined,'section-head');
   head.append(el('span',c.source==='DEMO'?'Synthetic':'Wikidata pilot','tag'),el('span',c.state,c.state==='ERROR'?'tag warn':'tag'));
   const stats=el('div',undefined,'campaign-stats');for(const [value,name] of [[c.found,'Discovered'],[c.added,'New leads'],[c.analysed,'Jobs finished']]){const item=el('div');item.append(el('strong',value),el('small',name));stats.append(item)}
-  box.append(head,el('h3',c.title),el('p',(r.sectors.find(x=>x.id===c.sector)?.name||c.sector)+' · '+c.region+' · '+c.limit_count+' max'),stats,el('p',c.message||'Waiting for the matching worker mode.'),el('small',new Date(c.created*1000).toLocaleString()));
+  box.append(head,el('h3',c.title),el('p',(r.sectors.find(x=>x.id===c.sector)?.name||c.sector)+' · '+c.region+' · '+c.limit_count+' max'),stats,el('p',c.message||'Waiting for the matching worker mode.'),el('small',istStamp(c.created)));
   $('campaigns').append(box)
  }
 }
@@ -78,11 +84,11 @@ $('new-campaign').onclick=()=>{
 function dossier(l){
  submitAction=null;const d=state.reports[l.id],r=d.report, nodes=[];
  const block=(title,value)=>{const b=el('div',undefined,'dossier-block');b.append(el('h3',title),el('p',value));nodes.push(b)};
- block(d.source==='WIKIDATA'?'Structured source snapshot':'Synthetic source facts',d.evidence);block('Collected',new Date(d.collected*1000).toLocaleString());
+ block(d.source==='WIKIDATA'?'Structured source snapshot':'Synthetic source facts',d.evidence);block('Collected',istStamp(d.collected));
  if(d.source_url&&/^https:\/\/www\.wikidata\.org\/wiki\/Q[1-9][0-9]*$/.test(d.source_url)){const link=el('a','Open Wikidata source');link.href=d.source_url;link.target='_blank';link.rel='noopener noreferrer';nodes.push(link)}
  if(d.source==='DEMO')block('Source type','Fictional data. Do not use for actual sales.');
- if(r?.status==='HUMAN_REVIEW_REQUIRED'){block('Analysis mode',r.model==='SIMULATED'?'Simulated analysis — not a model result':r.model);block('Exact snapshot excerpt',r.evidence_quote);block('Exploratory service hypothesis',r.service_hypothesis);block('Human research question',r.research_question);block('Buying intent','Unknown. No confirmed requirement.')}
- else block('Research state',r?.message||d.state);
+ if(r?.status==='HUMAN_REVIEW_REQUIRED'){block('Analysis mode',r.model==='SIMULATED'?'Simulated analysis — not a model result':r.model+(r.duration_ms?` · ${(r.duration_ms/1000).toFixed(1)}s`:''));block('Exact snapshot excerpt',r.evidence_quote);block('Exploratory service hypothesis',r.service_hypothesis);block('Human research question',r.research_question);block('Buying intent','Unknown. No confirmed requirement.');if(r.low_info_quote)nodes.push(el('p','Source snapshot is minimal — validate manually during review.','tag warn'));if(managers.includes(state.user.role)||state.user.role==='EXECUTIVE'){const fb=el('div',undefined,'dossier-actions');fb.append(el('small','Rate AI output:'));for(const [val,lbl] of [['USEFUL','Useful'],['NEEDS_EDIT','Needs edit'],['INACCURATE','Inaccurate']])fb.append(button(lbl,async()=>{try{await api('ai-feedback',{target_kind:'RESEARCH',target_id:l.id,rating:val});$('notice').textContent='AI feedback saved locally.'}catch(err){$('form-error').textContent=err.message}}));nodes.push(fb)}}
+ else block('Research state',(r?.error_code?r.error_code+': ':'')+(r?.message||d.state));
  $('modal-title').textContent=l.name;$('fields').replaceChildren(...nodes);$('form-error').textContent='';$('save-action').hidden=true;
  if(r?.status==='ERROR'&&managers.includes(state.user.role)&&l.permission!=='BLOCKED'){
    const retry=el('button','Retry failed research');retry.type='button';retry.onclick=async()=>{try{await api('research-retry',{lead:l.id});$('modal').close();await refresh()}catch(err){$('form-error').textContent=err.message}}; $('fields').append(retry)
@@ -138,38 +144,39 @@ function qualificationDossier(l){
  submitAction=null;
  nodes.push(el('span',qualLabel(i.status),qualClass(i.status)),scoreView(i));
  if(i.synthetic)nodes.push(el('p','Fictional lead · internal simulation only.','muted'));
+ if(i.dnc_name_match)nodes.push(el('span','Advisory: name matches a Do-Not-Contact record — verify before outreach','tag warn'));
  const gates=el('div',undefined,'gates');for(const [key,label] of [['fit','Service fit'],['need','Confirmed need'],['engagement','Requested next step'],['permission','Contact permission'],['score','Current score threshold']])gates.append(el('div',(i.gates[key]?'✓ ':'○ ')+label,i.gates[key]?'gate pass':'gate'));
  nodes.push(gates);
  if(i.review)nodes.push(el('p','Reviewer note: '+i.review.note));
  if(i.handover){nodes.push(el('h3','Internal sales handover'),el('p',i.handover.sales_name+' · '+i.handover.status),el('p',i.handover.note));if(i.handover.resolution)nodes.push(el('p',i.handover.resolution))}
  nodes.push(el('h3','Submitted evidence'));
  if(!i.evidence.length)nodes.push(el('p','No human-submitted evidence yet.','empty'));
- for(const e of i.evidence){const b=el('div',undefined,'evidence-item');b.append(el('strong',q.signals[e.signal]),el('small',e.origin.replaceAll('_',' ')+' · '+e.actor+' · '+new Date(e.created*1000).toLocaleString()),el('p',e.source_ref),el('p',e.excerpt));nodes.push(b)}
+ for(const e of i.evidence){const b=el('div',undefined,'evidence-item');b.append(el('strong',q.signals[e.signal]),el('small',e.origin.replaceAll('_',' ')+' · '+e.actor+' · '+istStamp(e.created)),el('p',e.source_ref),el('p',e.excerpt));nodes.push(b)}
  const actions=el('div',undefined,'dossier-actions');const manager=managers.includes(state.user.role);
  if(l.permission!=='BLOCKED'){
    if(!i.handover&&(manager||state.user.role==='EXECUTIVE')){
-     actions.append(button('Add evidence',()=>addEvidence(l,false)));
-     if(manager)actions.append(button('Review and score',()=>qualify(l),'primary'));
+     actions.append(button('Add evidence',()=>addEvidence(l,false,()=>qualificationDossier(l))));
+     if(manager)actions.append(button('Review and score',()=>qualify(l,()=>qualificationDossier(l)),'primary'));
    }
-   if(i.status==='READY_FOR_HANDOVER'&&manager)actions.append(button('Approve handover',()=>handover(l),'primary'));
+   if(i.status==='READY_FOR_HANDOVER'&&manager)actions.append(button('Approve handover',()=>handover(l,()=>qualificationDossier(l)),'primary'));
    if(i.handover){
-      if(state.user.role==='SALES'&&i.handover.status==='PENDING')actions.append(button('Accept handover',()=>resolveHandover(l,'ACCEPT'),'primary'));
-      if((manager||state.user.role==='SALES')&&!state.sales?.deals.some(d=>d.id===i.handover.id&&['WON','LOST'].includes(d.stage)))actions.append(button('Return for review',()=>resolveHandover(l,'RETURN')));
+      if(state.user.role==='SALES'&&i.handover.status==='PENDING')actions.append(button('Accept handover',()=>resolveHandover(l,'ACCEPT',()=>qualificationDossier(l)),'primary'));
+      if((manager||state.user.role==='SALES')&&!state.sales?.deals.some(d=>d.id===i.handover.id&&['WON','LOST'].includes(d.stage)))actions.append(button('Return for review',()=>resolveHandover(l,'RETURN',()=>qualificationDossier(l))));
    }
-   actions.append(button('Record do-not-contact',()=>addEvidence(l,true),'danger'));
+   actions.append(button('Record do-not-contact',()=>addEvidence(l,true,()=>qualificationDossier(l)),'danger'));
  }
  nodes.push(actions);
  $('modal-title').textContent=l.name;$('fields').replaceChildren(...nodes);$('form-error').textContent='';$('save-action').hidden=true;if(!$('modal').open)$('modal').showModal()
 }
-function addEvidence(l,block){
+function addEvidence(l,block,backFn=null){
  const q=state.qualification,i=q.items[l.id],options=Object.entries(q.signals).filter(([k])=>block?k==='OPT_OUT':k!=='OPT_OUT');
  const origins=i.synthetic?[['SYNTHETIC','Fictional scenario']]:[['PUBLIC_WEBSITE','Public company website'],['PUBLIC_DIRECTORY','Public directory'],['PROSPECT_COMMUNICATION','Direct prospect communication'],['RESEARCH_NOTE','Researcher observation']];
  if(!i.synthetic&&block)origins.splice(0,origins.length,['PROSPECT_COMMUNICATION','Direct prospect communication'],['RESEARCH_NOTE','Reported restriction']);
  const fields=[el('p',block?'This will block contact, remove the assignment and cancel any active handover. There is no unblock action in this pilot.':'Record a redacted source excerpt or observation. Do not enter personal emails, phone numbers or private customer data. Direct buying signals require direct prospect communication.'),
  field('signal','Evidence type','select',options),field('origin','Source type','select',origins),field('source_ref','Source URL or redacted reference'),field('excerpt','Evidence excerpt or observation','textarea'),field('attested','Evidence declaration','select',[['no','Not yet checked'],['yes','I checked the source and used redacted facts']])];
- openForm(block?'Record do-not-contact':'Add evidence',fields,d=>{if(d.attested!=='yes')throw Error('Evidence declaration is required.');return api('evidence',{...d,lead:l.id,attested:true})})
+ openForm(block?'Record do-not-contact':'Add evidence',fields,d=>{if(d.attested!=='yes')throw Error('Evidence declaration is required.');return api('evidence',{...d,lead:l.id,attested:true})},backFn)
 }
-function qualify(l){
+function qualify(l,backFn=null){
  const q=state.qualification,i=q.items[l.id],refs=i.review?.references||{};
  const fields=[el('p','Select only evidence that you have personally reviewed. Unselected criteria receive zero points.')];
  for(const [key,name] of Object.entries(q.signals)){
@@ -178,15 +185,15 @@ function qualify(l){
   const f=field(key,name+(q.criteria[key]?' · '+q.policy.weights[key]+' pts':''),'select',opts);const select=f.querySelector('select');select.required=false;select.value=refs[key]||'';fields.push(f)
  }
  fields.push(field('note','Qualification review note','textarea'));
- openForm('Review qualification · '+l.name,fields,d=>{const references={};for(const key of Object.keys(q.signals))if(key!=='OPT_OUT'&&d[key])references[key]=d[key];return api('qualify',{lead:l.id,references,note:d.note})})
+ openForm('Review qualification · '+l.name,fields,d=>{const references={};for(const key of Object.keys(q.signals))if(key!=='OPT_OUT'&&d[key])references[key]=d[key];return api('qualify',{lead:l.id,references,note:d.note})},backFn)
 }
-function handover(l){
+function handover(l,backFn=null){
  const sales=state.team.filter(m=>m.role==='SALES'&&m.active).map(m=>[m.id,m.name]);
  if(!sales.length){$('notice').textContent='Create an active sales closer first.';$('modal').close();return}
- openForm('Approve internal handover',[el('p','This assigns the opportunity internally. It does not send an email, make a call or authorise automatic outreach.'),field('sales_id','Sales closer','select',sales),field('note','Handover brief','textarea')],d=>api('handover',{...d,lead:l.id}))
+ openForm('Approve internal handover',[el('p','This assigns the opportunity internally. It does not send an email, make a call or authorise automatic outreach.'),field('sales_id','Sales closer','select',sales),field('note','Handover brief','textarea')],d=>api('handover',{...d,lead:l.id}),backFn)
 }
-function resolveHandover(l,action){
- openForm(action==='ACCEPT'?'Accept sales handover':'Return for review',[field('note',action==='ACCEPT'?'Next internal action':'Reason for return','textarea')],d=>api('handover-resolve',{...d,lead:l.id,action}))
+function resolveHandover(l,action,backFn=null){
+ openForm(action==='ACCEPT'?'Accept sales handover':'Return for review',[field('note',action==='ACCEPT'?'Next internal action':'Reason for return','textarea')],d=>api('handover-resolve',{...d,lead:l.id,action}),backFn)
 }
 const workLabels={OPEN:'Open',RETURNED:'Returned',SUBMITTED:'Awaiting review',APPROVED:'Approved',CANCELLED:'Cancelled'};
 const kindLabels={RESEARCH:'Research',INTERNAL_REVIEW:'Internal review',FOLLOW_UP:'Follow-up planning'};
@@ -241,7 +248,7 @@ function renderWorkTasks(){
 }
 function newWorkTask(a){
  const kinds=Object.entries(kindLabels).filter(([k])=>k!=='FOLLOW_UP'||a.permission==='APPROVED');
- const d=field('due','Due date and time (IST)','datetime-local');d.querySelector('input').value=state.workstation.now_local;
+ const d=field('due','Due date and time (IST)','datetime-local');d.querySelector('input').value=plusMinutesLocal(state.as_of||Math.floor(Date.now()/1000),15);
  openForm('New task · '+a.name,[el('p','Internal planning only. Do not enter personal contact details or send messages from this portal.'),field('kind','Task type','select',kinds),field('title','Task title'),field('details','Instructions','textarea'),d],payload=>api('task-create',{...payload,lead:a.lead_id}))
 }
 function rescheduleTask(t){
@@ -318,6 +325,7 @@ function emailDetail(d){
  if(current)actions.append(button('Record response',()=>emailReply(d)));
  nodes.push(actions);
  if(d.followup_task)nodes.push(el('p','Follow-up in Daily workstation: '+humanLabel(d.followup_state)));
+ if(d.mode==='QWEN'&&d.state!=='CANCELLED'){const fb=el('div',undefined,'dossier-actions');fb.append(el('small','Rate AI draft:'));for(const [val,lbl] of [['USEFUL','Useful'],['NEEDS_EDIT','Needs edit'],['INACCURATE','Inaccurate']])fb.append(button(lbl,async()=>{try{await api('ai-feedback',{target_kind:'EMAIL_DRAFT',target_id:d.id,rating:val});$('notice').textContent='AI feedback saved locally.'}catch(err){$('form-error').textContent=err.message}}));nodes.push(fb)}
  nodes.push(el('h3','Response records'));
  if(!d.replies.length)nodes.push(el('p','No recorded responses.','empty'));
  for(const r of d.replies){const a=el('div',undefined,'event');a.append(el('strong',e.reply_labels[r.classification]),el('small',r.actor_name+' · '+istStamp(r.happened_at)),el('p',r.note));nodes.push(a)}
@@ -326,8 +334,9 @@ function emailDetail(d){
  $('modal-title').textContent=d.lead_name+' · Email draft';$('fields').replaceChildren(...nodes);$('form-error').textContent='';$('save-action').hidden=true;if(!$('modal').open)$('modal').showModal()
 }
 function emailEdit(d){
- const sub=field('subject','Subject'),body=field('body','Plain-text body','textarea');sub.querySelector('input').value=d.subject;sub.querySelector('input').maxLength=160;body.querySelector('textarea').value=d.body;body.querySelector('textarea').maxLength=1800;body.className='email-editor';
- openForm('Edit email draft',[el('p','Verify the company and service. No personal contacts, links, HTML, invented requirements or promises.'),sub,body,field('note','Reason for revision','textarea')],p=>api('email-edit',{...p,draft:d.id,revision:d.revision}))
+ const sub=field('subject','Subject'),body=field('body','Plain-text body','textarea');sub.querySelector('input').value=d.subject;sub.querySelector('input').maxLength=160;const ta=body.querySelector('textarea');ta.value=d.body;ta.maxLength=1800;body.className='email-editor';
+ const hint=el('small','','word-hint');const countWords=()=>{const n=ta.value.trim()?ta.value.trim().split(/\s+/).length:0;hint.textContent=n+' word(s) · Target under 100 words';hint.className=n>100?'word-hint warn':'word-hint'};ta.oninput=countWords;countWords();body.append(hint);
+ openForm('Edit email draft',[el('p','Verify the company and service. No personal contacts, links, phone numbers, HTML, invented requirements or promises.'),sub,body,field('note','Reason for revision','textarea')],p=>api('email-edit',{...p,draft:d.id,revision:d.revision}),()=>emailDetail(d))
 }
 function emailTransition(d,action){
  const labels={SUBMIT:'Submit draft',APPROVE:'Approve content only',RETURN:'Return for revision',CANCEL:'Cancel email preparation',RETRY:'Retry local generation'};
@@ -336,8 +345,8 @@ function emailTransition(d,action){
  openForm(labels[action],fields,p=>api('email-transition',{draft:d.id,revision:d.revision,action,note:p.note,attested:p.attested==='yes'}))
 }
 function emailSchedule(d){
- const due=field('due','Due date and time (IST)','datetime-local');due.querySelector('input').value=state.workstation.now_local;
- openForm('Plan internal follow-up',[el('p','Creates a review task in Daily workstation, not a scheduled delivery.'),due,field('note','Review instructions','textarea')],p=>api('email-schedule',{...p,draft:d.id,revision:d.revision}))
+ const due=field('due','Due date and time (IST)','datetime-local');due.querySelector('input').value=plusMinutesLocal(state.as_of||Math.floor(Date.now()/1000),15);
+ openForm('Plan internal follow-up',[el('p','Creates a review task in Daily workstation, not a scheduled delivery.'),due,field('note','Review instructions','textarea')],p=>api('email-schedule',{...p,draft:d.id,revision:d.revision}),()=>emailDetail(d))
 }
 function emailReply(d){
  const when=field('happened','Time of completed response (IST)','datetime-local');when.querySelector('input').value=state.workstation.now_local;
@@ -423,7 +432,8 @@ function salesAttestation(label='I checked the source and used redacted facts'){
 }
 function salesDetail(d){
  const s=state.sales,manager=managers.includes(state.user.role),owner=state.user.role==='SALES',pending=d.pending_close,active=d.actionable&&!pending,p=d.current_proposal;
- submitAction=null;const nodes=[el('span',dealLabels[d.stage],d.stage==='WON'?'tag ready':d.stage==='CANCELLED'?'tag warn':'tag'),el('p',d.source+' · '+d.sales_name),el('p','Handover: '+d.handover_note),el('p','No customer-facing documents or meetings are sent or booked by this workspace.')];
+ submitAction=null;modalBackFn=null;$('modal-back').hidden=true;const nodes=[el('p','LEAD PRO MAX · MOMO IT TECHNOLOGIES — INTERNAL DEAL SUMMARY (NOT AN INVOICE OR CONTRACT)','print-banner'),el('span',dealLabels[d.stage],d.stage==='WON'?'tag ready':d.stage==='CANCELLED'?'tag warn':'tag'),el('p',d.source+' · '+d.sales_name),el('p','Handover: '+d.handover_note),el('p','No customer-facing documents or meetings are sent or booked by this workspace.')];
+ if(d.requirements.some(r=>r.active&&r.kind==='QUESTION'))nodes.push(el('span','Open questions remain active — clarify scope before final quote','tag warn'));
  if(d.permission==='BLOCKED')nodes.push(el('span','Do not contact','tag blocked'));
  if(d.stage==='WON')nodes.push(el('h3','Recorded contract value: '+rupees(d.closed_amount_minor)),el('p','Not an invoice or receipt.'));
  if(d.close_note)nodes.push(el('p',d.close_note));
@@ -437,7 +447,8 @@ function salesDetail(d){
      actions.append(button('Request lost closure',()=>salesClose(d,'LOST')));
    }
  }
- if(d.actionable)actions.append(button('Record do-not-contact',()=>{const l=state.leads.find(l=>l.id===d.lead_id);if(l)addEvidence(l,true)},'danger'));
+ if(d.actionable)actions.append(button('Record do-not-contact',()=>{const l=state.leads.find(l=>l.id===d.lead_id);if(l)addEvidence(l,true,()=>salesDetail(d))},'danger'));
+ actions.append(button('Print internal summary',()=>window.print()));
  nodes.push(actions);
  if(pending){
   const c=el('div',undefined,'sales-record');c.append(el('span','Manager review required','tag warn'),el('h3','Close as '+pending.outcome),el('p',pending.note),el('p',pending.reason+' · '+pending.source_ref),el('small',pending.actor_name));
@@ -473,7 +484,7 @@ function salesArchive(d,r){
  openForm('Archive requirement',[el('p','Archived records remain in history. Current quotation revisions will need fresh review.'),field('note','Reason for correction','textarea')],p=>api('sales-requirement-archive',{...p,deal:d.id,requirement:r.id}))
 }
 function salesMeeting(d){
- const due=field('due','Planned start (IST)','datetime-local');due.querySelector('input').value=state.sales.now_local;const duration=field('duration','Length in minutes','number');const n=duration.querySelector('input');n.min=10;n.max=180;n.step=1;n.value=30;
+ const due=field('due','Planned start (IST)','datetime-local');due.querySelector('input').value=plusMinutesLocal(state.as_of||Math.floor(Date.now()/1000),30);const duration=field('duration','Length in minutes','number');const n=duration.querySelector('input');n.min=10;n.max=180;n.step=1;n.value=30;
  openForm('Create internal meeting plan',[el('p','This is a staff planning record, not an invitation or external calendar booking.'),field('kind','Meeting type','select',Object.entries(state.sales.meeting_kinds)),due,duration,field('agenda','Redacted agenda','textarea')],p=>api('sales-meeting-create',{...p,deal:d.id,duration:Number(p.duration)}))
 }
 function salesMeetingChange(d,m,action){
@@ -484,7 +495,7 @@ function salesMeetingChange(d,m,action){
 }
 function salesProposal(d){
  const p=d.current_proposal;const title=field('title','Proposal title'),scope=field('scope','Documented scope','textarea'),terms=field('terms','Commercial terms and exclusions','textarea'),amount=field('amount','Proposed total (INR)'),valid=field('valid_until','Valid through (IST)','date');
- valid.querySelector('input').min=state.sales.today;valid.querySelector('input').value=state.sales.today;
+ valid.querySelector('input').min=state.sales.today;valid.querySelector('input').value=plusDaysIso(state.as_of||Math.floor(Date.now()/1000),30);
  if(p){title.querySelector('input').value=p.title;scope.querySelector('textarea').value=p.scope;terms.querySelector('textarea').value=p.terms;amount.querySelector('input').value=(p.amount_minor/100).toFixed(2);valid.querySelector('input').value=p.valid_until>=state.sales.today?p.valid_until:state.sales.today}
  openForm(p?'Prepare proposal revision':'Prepare internal proposal',[el('p','Enter the exact proposed amount in INR, without commas. No tax, invoice, payment or external document is generated. New versions supersede the previous quote.'),title,scope,terms,amount,valid],x=>api('sales-proposal',{...x,deal:d.id,expected:p?.id||''}))
 }
@@ -552,7 +563,7 @@ function renderCommand(d){
  funnel.append(el('p',d.funnel.discovered?Math.round(100*d.funnel.won/d.funnel.discovered)+'% of recorded leads have a won deal. Historical milestones are not current stages.':'No lead records in this source yet.','command-muted'));
  const trend=commandPanel('Activity over time',d.from+' – '+d.to+' IST · first milestones or recorded deal closures');
  const selector=el('select');selector.setAttribute('aria-label','Activity series');for(const [k,v] of [['discovered','Discovered'],['reviewed','First human review'],['accepted','First sales acceptance'],['won','Won deals'],['lost','Lost deals']])selector.append(new Option(v,k));
- const chart=el('div');const show=()=>{const k=selector.value;chart.replaceChildren(commandBars(d.trend.map(t=>[t.from.slice(5)+(t.from===t.to?'':' to '+t.to.slice(5)),t[k]]),Math.max(1,...d.trend.map(t=>t[k]))));};selector.onchange=show;trend.append(selector,chart);show();
+ const chart=el('div');const show=()=>{const k=selector.value,vals=d.trend.map(t=>t[k]),max=Math.max(1,...vals),ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 420 120');svg.setAttribute('role','img');svg.setAttribute('aria-label',k+' trend chart');svg.className.baseVal='trend-svg';const title=document.createElementNS(ns,'title');title.textContent=k+' over selected period';svg.append(title);const bw=Math.max(12,Math.floor(380/Math.max(1,vals.length))-6);vals.forEach((v,i)=>{const h=Math.max(2,Math.round((v/max)*84)),x=20+i*(bw+6),y=98-h,rect=document.createElementNS(ns,'rect');rect.setAttribute('x',x);rect.setAttribute('y',y);rect.setAttribute('width',bw);rect.setAttribute('height',h);rect.setAttribute('rx','4');rect.setAttribute('fill','#0aa59d');const tt=document.createElementNS(ns,'title');tt.textContent=d.trend[i].from.slice(5)+': '+v;rect.append(tt);const txt=document.createElementNS(ns,'text');txt.setAttribute('x',x+bw/2);txt.setAttribute('y',113);txt.setAttribute('text-anchor','middle');txt.setAttribute('font-size','9');txt.setAttribute('fill','#526879');txt.textContent=d.trend[i].from.slice(5);svg.append(rect,txt)});chart.replaceChildren(svg,commandBars(d.trend.map(t=>[t.from.slice(5)+(t.from===t.to?'':' to '+t.to.slice(5)),t[k]]),max));};selector.onchange=show;trend.append(selector,chart);show();
  grid.append(funnel,trend);root.append(grid);
  const action=commandPanel('Management action queue','Current record-based exceptions and approvals. Counts may overlap.');
  const alerts=el('div',undefined,'command-alerts');
@@ -570,7 +581,8 @@ function renderCommand(d){
  worker.append(el('span',humanLabel(h.status),'tag '+(h.status==='RECENT_HEARTBEAT'?'':'warn')),commandStats([['Mode',h.mode||'Unknown'],['Last reported state',h.state?humanLabel(h.state):'Unknown'],['Office schedule',h.office_hours?'Within hours':'Outside hours'],['Source match',h.source_compatible?'Yes':'No'],['Qwen mode match',h.qwen_compatible?'Yes':'No']]),el('p',h.updated===null?'No heartbeat recorded.': 'Last heartbeat: '+istStamp(h.updated)),el('small','Heartbeat older than 180 seconds is stale. This is not proof of GPU/model connectivity.'),button('Open research →',()=>commandLink(d,'research')));departments.append(worker);
  const infrastructure=commandPanel('Office Connect & backups','Workspace-wide · remote relay and local recovery');
  const infra=d.infrastructure,b=infra?.bridge,bridgeStale=b&&b.state!=='STOPPED'&&(d.as_of-b.updated>360||d.as_of<b.updated);
- infrastructure.append(commandStats([['Bridge state',b?(bridgeStale?'Offline / stale':humanLabel(b.state)):'Not connected'],['Remote requests imported',infra?.imported_requests||0],['Backup verification',b?humanLabel(b.backup_status):'Not run']]),el('p',b?.last_sync?'Last successful cloud publish: '+istStamp(b.last_sync):'No cloud publish recorded.'),el('p',b?.last_backup?'Last daily verified local backup: '+istStamp(b.last_backup):'No daily bridge backup recorded.'),el('small',b?.error?'Latest bridge issue: '+humanLabel(b.error):'Cloud portal receives aggregate snapshots only. Check the last sync time before relying on remote figures.'));
+ const aiq=d.ai_quality||{};
+ infrastructure.append(commandStats([['Bridge state',b?(bridgeStale?'Offline / stale':humanLabel(b.state)):'Not connected'],['Remote requests imported',infra?.imported_requests||0],['Backup verification',b?humanLabel(b.backup_status):'Not run'],['AI useful / edit / flag',(aiq.USEFUL||0)+' / '+(aiq.NEEDS_EDIT||0)+' / '+(aiq.INACCURATE||0)]]),b?.backup_status==='ERROR'?el('span','Daily backup failed — run Start-Backup.cmd or worker --diagnose','tag warn'):el('span',''),el('p',b?.last_sync?'Last successful cloud publish: '+istStamp(b.last_sync):'No cloud publish recorded.'),el('p',b?.last_backup?'Last daily verified local backup: '+istStamp(b.last_backup):'No daily bridge backup recorded.'),el('small',b?.error?'Latest bridge issue: '+humanLabel(b.error):'Cloud portal receives aggregate snapshots only. Check the last sync time before relying on remote figures.'));
  departments.append(infrastructure);root.append(departments);
  const workforce=commandPanel('Human workforce','Active and inactive employees; headcount is workspace-wide, workload is for the selected source.');
  workforce.append(commandStats([['Active members',d.headcount.active],['Total members',d.headcount.total],...Object.entries(d.headcount.active_roles).map(([k,n])=>[roles[k],n])]),button('Manage workforce →',()=>commandLink(d,'team')));
