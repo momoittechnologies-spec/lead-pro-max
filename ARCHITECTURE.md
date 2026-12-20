@@ -1,0 +1,18 @@
+# Architecture decision record · 01
+
+## Current boundary
+Browser → loopback Python HTTP server → local SQLite. GET / serves the development view. GET /status reads the fixed demo workspace. No public write endpoints. The local database is separate from Cloudflare validation D1. No office key, external API, AI inference, email or voice dependency. The logo remains MOMO branding.
+
+## Queue contract
+A composite workspace, lead and job type prevents duplicate seed tasks. A single atomic update issues a five-minute lease. A matching workspace and unexpired token can commit once. If interrupted the job is eligible again at expiry. Execution can repeat, so never attach external sends to this retry loop. The local functions are exercised by tests. No automatic scheduler runs.
+
+## Planned internal edition
+Use a modular Python application with separate identity, research, permissions, assignment and reporting modules. Add authenticated sessions before real data. Derive workspace from verified membership on every request. Add cross-workspace denial tests, audit trails, backups and restore drills before onboarding. Use PostgreSQL for shared deployments if needed. Keep hosting adapters separate. GitHub and Cloudflare are hosted services, optional for local execution.
+
+CEO sees company outcomes. Marketing heads approve campaigns. Supervisors assign selected cards to one executive with due date and reason. Sales accepts or returns a handover. HR manages staff lifecycle without lead access. AI can draft and recommend only. Deactivation revokes access and requeues assignments.
+
+## Office worker and outreach
+During 09:00–17:00 IST a future authenticated client pulls jobs over HTTPS. Ollama stays local. When offline show last heartbeat and pending count. Store evidence, source and timestamp separately from buying intent. Opt-outs survive imports and reassignments. Uncertain permissions require review. Recheck restrictions at delivery and require human approval. Voice is deferred. V3 benchmarking paused. No automatic outreach.
+
+## Next milestone
+Add membership and role checks, a lead activity trail and a visual assignment board. Keep validation infrastructure isolated. This development server must be replaced before deployment.
