@@ -16,3 +16,9 @@ During 09:00–17:00 IST a future authenticated client pulls jobs over HTTPS. Ol
 
 ## Next milestone
 Add membership and role checks, a lead activity trail and a visual assignment board. Keep validation infrastructure isolated. This development server must be replaced before deployment.
+
+## Phase 2 implementation
+
+Adds local identity, random session tokens stored as hashes, PBKDF2 password hashing, same-origin POST checks, CSRF tokens, and role-scoped reads/writes. First CEO credentials are entered via terminal, never committed. Identity is workspace-scoped. Activity events record assignment and research-note changes. Sessions expire after eight hours; deactivation removes sessions and assignments. The pipeline deliberately blocks sales handover and all outbound actions. No production deployment is authorized. The old GET /status demo endpoint has been replaced with authenticated GET /api/office. Existing queue tables and functions remain unchanged.
+
+Remaining production work includes hardened HTTP framework, TLS, robust rate limits, full authorization review, account recovery, password change, secure remote identity, audit retention, backups, tenant isolation testing, and cloud worker integration. Sales-ready and opt-out qualification issues remain open from validation. No real lead onboarding until those gates are addressed.

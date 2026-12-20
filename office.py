@@ -1,5 +1,7 @@
 """Local development only. No cloud or outreach credentials required."""
-import json, sqlite3, time, uuid
+import json, sqlite3, time, uuid, getpass, hmac
+from http.cookies import SimpleCookie
+import identity
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -33,31 +35,98 @@ def complete(db, workspace, token, result, now):
           (result,workspace,token,now)).rowcount == 1
 
 class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.headers.get('Host') not in ('127.0.0.1:8765','localhost:8765'):
-            return self.send_error(403)
-        if self.path == '/status':
-            rows = self.server.db.execute("""SELECT l.name,l.permission,l.stage,j.state
-              FROM lead l JOIN job j ON j.workspace=l.workspace AND j.lead=l.id
-              WHERE l.workspace='demo' AND j.kind='research' ORDER BY l.id""")
-            body = json.dumps([dict(r) for r in rows]).encode()
-            mime = 'application/json'
-        elif self.path in ('/','/logo.png'):
-            name,mime = ('index.html','text/html; charset=utf-8') if self.path=='/' else ('logo.png','image/png')
-            body = (ROOT/name).read_bytes()
-        else:
-            return self.send_error(404)
-        self.send_response(200)
+    def guard(self, mutation=False):
+        if self.headers.get('Host') not in ('127.0.0.1:8765','localhost:8765'): return False
+        if mutation and self.headers.get('Origin') not in ('http://127.0.0.1:8765','http://localhost:8765'): return False
+        return True
+
+    def token(self):
+        try:
+            c=SimpleCookie(self.headers.get('Cookie',''))
+            return c['lpm'].value if 'lpm' in c else ''
+        except Exception: return ''
+
+    def respond(self, status, obj, mime='application/json', cookie=None):
+        body=json.dumps(obj).encode() if mime=='application/json' else obj
+        self.send_response(status)
         self.send_header('Content-Type',mime)
         self.send_header('Content-Length',str(len(body)))
         self.send_header('Cache-Control','no-store')
-        self.end_headers()
-        self.wfile.write(body)
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('X-Frame-Options','DENY')
+        self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        if cookie: self.send_header('Set-Cookie',cookie)
+        self.end_headers(); self.wfile.write(body)
+
+    def do_GET(self):
+        if not self.guard(): return self.respond(403,{'error':'Forbidden'})
+        files={'/':('index.html','text/html; charset=utf-8'),'/logo.png':('logo.png','image/png'),'/app.js':('app.js','text/javascript; charset=utf-8'),'/style.css':('style.css','text/css; charset=utf-8')}
+        if self.path in files:
+            name,mime=files[self.path]; return self.respond(200,(ROOT/name).read_bytes(),mime)
+        if self.path!='/api/office': return self.respond(404,{'error':'Not found'})
+        db=self.server.db; user=identity.authenticate(db,self.token())
+        if not user: return self.respond(401,{'error':'Sign in required'})
+        leads=identity.board(db,user)
+        ids={r['id'] for r in leads}
+        activity=[] if user['role']=='HR' else [dict(r) for r in db.execute('''SELECT a.lead_id,a.event,a.detail,a.created,m.name actor FROM activity a
+           JOIN member m ON m.workspace=a.workspace AND m.id=a.actor WHERE a.workspace=? ORDER BY a.id DESC LIMIT 100''',(user['workspace'],)) if r['lead_id'] in ids or (r['lead_id'] is None and user['role']=='CEO')]
+        return self.respond(200,{'user':dict(user),'leads':leads,'team':identity.team(db,user),'activity':activity})
+
+    def do_POST(self):
+        if not self.guard(True): return self.respond(403,{'error':'Forbidden'})
+        db=self.server.db
+        try:
+            n=int(self.headers.get('Content-Length','0'))
+            if not 0<n<=10000 or self.headers.get_content_type()!='application/json': raise ValueError('Invalid request.')
+            data=json.loads(self.rfile.read(n))
+            if not isinstance(data,dict): raise ValueError('Invalid request.')
+            if self.path=='/api/login':
+                # Simple local process-wide throttling. Production needs persistent limits.
+                if time.monotonic()<getattr(self.server,'retry_at',0): return self.respond(429,{'error':'Wait before retrying.'})
+                token=identity.login(db,data.get('username'),data.get('password'))
+                if not token:
+                    self.server.retry_at=time.monotonic()+2
+                    return self.respond(401,{'error':'Invalid credentials.'})
+                return self.respond(200,{'ok':True},cookie='lpm='+token+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800')
+            user=identity.authenticate(db,self.token())
+            if not user: return self.respond(401,{'error':'Sign in required'})
+            if not hmac.compare_digest(self.headers.get('X-CSRF',''),user['csrf']): raise PermissionError()
+            if self.path=='/api/logout':
+                with db: db.execute('DELETE FROM session WHERE token_hash=?',(identity.digest(self.token()),))
+                return self.respond(200,{'ok':True},cookie='lpm=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
+            if self.path=='/api/members':
+                if user['role'] not in {'CEO','HR'} or data.get('role')=='CEO' or (user['role']=='HR' and data.get('role')=='HR'): raise PermissionError()
+                with db:
+                    ident=identity.add_member(db,user['workspace'],data['username'],data['name'],data['role'],data['password'])
+                    identity.audit(db,user,'MEMBER_CREATED',ident)
+            elif self.path=='/api/member-active':
+                if type(data.get('active')) is not bool: raise ValueError('Invalid activity state.')
+                identity.set_active(db,user,data['member'],data['active'])
+            elif self.path=='/api/assign':
+                identity.assign(db,user,data['lead'],data['member'],data['due'],data['reason'])
+            elif self.path=='/api/review':
+                identity.review(db,user,data['lead'],data['note'],data['stage'])
+            else: return self.respond(404,{'error':'Not found'})
+            return self.respond(200,{'ok':True})
+        except PermissionError: return self.respond(403,{'error':'Action not permitted.'})
+        except sqlite3.IntegrityError: return self.respond(409,{'error':'Record conflicts with existing data.'})
+        except (ValueError,TypeError,KeyError,AttributeError): return self.respond(400,{'error':'Invalid input. Check all fields and try again.'})
 
 if __name__ == '__main__':
     (ROOT/'.data').mkdir(exist_ok=True)
+    db=connect(ROOT/'.data'/'demo.sqlite')
+    seed(db)
+    if not db.execute("SELECT 1 FROM member WHERE workspace='demo' AND role='CEO'").fetchone():
+        print('Create the local sandbox CEO account. Username: ceo')
+        while True:
+            p=getpass.getpass('CEO password (12–128 characters): ')
+            if p!=getpass.getpass('Confirm password: '): print('Passwords differ.'); continue
+            try:
+                with db: identity.add_member(db,'demo','ceo','Mohan · CEO','CEO',p)
+                break
+            except ValueError as e: print(e)
     with HTTPServer(('127.0.0.1',8765),Handler) as server:
-        server.db = connect(ROOT/'.data'/'demo.sqlite')
-        seed(server.db)
+        server.db=db
         print('Open http://127.0.0.1:8765  |  Ctrl+C to stop',flush=True)
-        server.serve_forever()
+        try: server.serve_forever()
+        finally: db.close()
