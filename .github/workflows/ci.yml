@@ -37,6 +37,8 @@ jobs:
       - name: Check JS syntax
         run: |
           node --check app.js
+          node --check ui/format.js
+          node --check ui/charts.js
           node --check cloud/worker.mjs
           node --check cloud/ui.mjs
       - name: Verify HTML/JS element IDs

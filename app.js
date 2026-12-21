@@ -1,12 +1,7 @@
 'use strict';
-const $=id=>document.getElementById(id);
-const el=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n};
+const {$,el,roles,managers,plusMinutesLocal,plusDaysIso,humanLabel,istStamp,rupees,syntheticSource}=window.LPMFormat;
 let state=null,view='overview',submitAction=null,workDate=null,commandRequest=0,modalBackFn=null,noticeTimer=null,lastFocus=null;
 function showNotice(msg,isError=false){const n=$('notice');n.textContent=msg||'';n.className=isError?'error':'';clearTimeout(noticeTimer);if(msg&&!isError)noticeTimer=setTimeout(()=>{if(n.textContent===msg)n.textContent=''},6000)}
-const roles={CEO:'CEO',HR:'Human resources',HEAD:'Marketing head',SUPERVISOR:'Supervisor',EXECUTIVE:'Marketing executive',SALES:'Sales closer'};
-const managers=['CEO','HEAD','SUPERVISOR'];
-const plusMinutesLocal=(sec,mins=15)=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date((sec+mins*60)*1000)).replace(' ','T');
-const plusDaysIso=(sec,days=30)=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date((sec+days*86400)*1000));
 async function api(path,body){
  const opt=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':state?.user.csrf||''},body:JSON.stringify(body)};
  const r=await fetch('/api/'+path,opt);const data=await r.json();if(!r.ok){const e=new Error(data.error||'Request failed');e.status=r.status;throw e}return data;
@@ -209,8 +204,6 @@ function resolveHandover(l,action,backFn=null){
 }
 const workLabels={OPEN:'Open',RETURNED:'Returned',SUBMITTED:'Awaiting review',APPROVED:'Approved',CANCELLED:'Cancelled'};
 const kindLabels={RESEARCH:'Research',INTERNAL_REVIEW:'Internal review',FOLLOW_UP:'Follow-up planning'};
-const humanLabel=s=>s.replaceAll('_',' ').toLowerCase().replace(/^./,c=>c.toUpperCase());
-const istStamp=t=>new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'}).format(new Date(t*1000))+' IST';
 function workEmpty(root,items,message){if(!items.length)root.append(el('p',message,'empty'))}
 function renderWorkstation(){
  const w=state.workstation,manager=managers.includes(state.user.role);
@@ -379,8 +372,6 @@ $('email-refresh').onclick=refresh;$('email-campaign-filter').onchange=renderEma
 
 const dealLabels={DISCOVERY:'Discovery',PROPOSAL:'Proposal',NEGOTIATION:'Negotiation',WON:'Won',LOST:'Lost',CANCELLED:'Cancelled'};
 const quoteLabels={DRAFT:'Draft',SUBMITTED:'Awaiting approval',APPROVED:'Approved',RETURNED:'Returned',SUPERSEDED:'Superseded',CANCELLED:'Cancelled',ACCEPTED:'Acceptance recorded'};
-const rupees=minor=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(minor/100);
-const syntheticSource=s=>['Synthetic','Synthetic campaign'].includes(s);
 function salesSourceMatch(source){const f=$('sales-source-filter').value;return f==='ALL'||(f==='SYNTHETIC'&&syntheticSource(source))||(f==='ORG'&&!syntheticSource(source))}
 function salesSummaryCard(summary,label){
  const box=el('article',undefined,'panel sales-summary');box.append(el('h3',label));
@@ -576,7 +567,7 @@ function renderCommand(d){
  funnel.append(el('p',d.funnel.discovered?Math.round(100*d.funnel.won/d.funnel.discovered)+'% of recorded leads have a won deal. Historical milestones are not current stages.':'No lead records in this source yet.','command-muted'));
  const trend=commandPanel('Activity over time',d.from+' – '+d.to+' IST · first milestones or recorded deal closures');
  const selector=el('select');selector.setAttribute('aria-label','Activity series');for(const [k,v] of [['discovered','Discovered'],['reviewed','First human review'],['accepted','First sales acceptance'],['won','Won deals'],['lost','Lost deals']])selector.append(new Option(v,k));
- const chart=el('div');const show=()=>{const k=selector.value,vals=d.trend.map(t=>t[k]),max=Math.max(1,...vals),ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 420 120');svg.setAttribute('role','img');svg.setAttribute('aria-label',k+' trend chart');svg.className.baseVal='trend-svg';const title=document.createElementNS(ns,'title');title.textContent=k+' over selected period';svg.append(title);const bw=Math.max(12,Math.floor(380/Math.max(1,vals.length))-6);vals.forEach((v,i)=>{const h=Math.max(2,Math.round((v/max)*84)),x=20+i*(bw+6),y=98-h,rect=document.createElementNS(ns,'rect');rect.setAttribute('x',x);rect.setAttribute('y',y);rect.setAttribute('width',bw);rect.setAttribute('height',h);rect.setAttribute('rx','4');rect.setAttribute('fill','#0aa59d');const tt=document.createElementNS(ns,'title');tt.textContent=d.trend[i].from.slice(5)+': '+v;rect.append(tt);const txt=document.createElementNS(ns,'text');txt.setAttribute('x',x+bw/2);txt.setAttribute('y',113);txt.setAttribute('text-anchor','middle');txt.setAttribute('font-size','9');txt.setAttribute('fill','#526879');txt.textContent=d.trend[i].from.slice(5);svg.append(rect,txt)});chart.replaceChildren(svg,commandBars(d.trend.map(t=>[t.from.slice(5)+(t.from===t.to?'':' to '+t.to.slice(5)),t[k]]),max));};selector.onchange=show;trend.append(selector,chart);show();
+ const chart=el('div');const show=()=>{const k=selector.value,max=Math.max(1,...d.trend.map(t=>t[k]));chart.replaceChildren(window.LPMCharts.trendSvg(d.trend,k,max),commandBars(d.trend.map(t=>[t.from.slice(5)+(t.from===t.to?'':' to '+t.to.slice(5)),t[k]]),max));};selector.onchange=show;trend.append(selector,chart);show();
  grid.append(funnel,trend);root.append(grid);
  const action=commandPanel('Management action queue','Current record-based exceptions and approvals. Counts may overlap.');
  const alerts=el('div',undefined,'command-alerts');

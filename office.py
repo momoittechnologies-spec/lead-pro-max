@@ -153,10 +153,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if not self.guard(): return self.respond(403,{'error':'Forbidden'})
-        files={'/':('index.html','text/html; charset=utf-8'),'/logo.png':('logo.png','image/png'),'/app.js':('app.js','text/javascript; charset=utf-8'),'/style.css':('style.css','text/css; charset=utf-8')}
+        files={'/':('index.html','text/html; charset=utf-8'),'/logo.png':('logo.png','image/png'),'/app.js':('app.js','text/javascript; charset=utf-8'),'/ui/format.js':('ui/format.js','text/javascript; charset=utf-8'),'/ui/charts.js':('ui/charts.js','text/javascript; charset=utf-8'),'/style.css':('style.css','text/css; charset=utf-8')}
         if self.path in files:
             name,mime=files[self.path]; payload=(ROOT/name).read_bytes()
-            if name in ('logo.png','style.css','app.js'):
+            if name in ('logo.png','style.css','app.js','ui/format.js','ui/charts.js'):
                 import hashlib
                 etag='"'+hashlib.sha256(payload).hexdigest()[:16]+'"'
                 if self.headers.get('If-None-Match')==etag:
@@ -164,7 +164,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,payload,mime,extra_headers={'ETag':etag,'Cache-Control':'no-cache'})
             return self.respond(200,payload,mime)
         if self.path=='/api/health':
-            return self.respond(200,{'ok':True,'version':'13.0','outreach_enabled':False})
+            return self.respond(200,{'ok':True,'version':'14.0','outreach_enabled':False})
         try: path=urlsplit(self.path)
         except ValueError: return self.respond(400,{'error':'Invalid request path'})
         valid_sections={'/api/section/'+s for s in ('bootstrap','leads','research','qualification','workstation','email','sales','activity','team')}

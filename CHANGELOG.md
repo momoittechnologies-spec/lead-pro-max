@@ -1,0 +1,37 @@
+# Changelog
+
+All notable releases of **LEAD PRO MAX** by **MOMO IT TECHNOLOGIES**.
+
+## v14.0.0 — 2026-12-21
+- **Asset optimization:** Resized `logo.png` from `2020×340` (`371 KB`) to crisp retina `560×94` (`38 KB`, **90% smaller**).
+- **Modular frontend helpers:** Extracted shared DOM/formatting utilities into `ui/format.js` and accessible inline SVG trend chart rendering into `ui/charts.js` (zero bundler, strict `script-src 'self'` CSP, `ETag`/`304` cached).
+- **Health endpoint version:** Bumped `GET /api/health` version to `14.0`.
+- **Governance:** Added `CHANGELOG.md` and published official `v14.0.0` release notes.
+
+## Phase 13 — 2026-12-21
+- Added verbatim **Apache License 2.0** (`LICENSE`), trademark/safety `NOTICE`, and corporate `SECURITY.md`.
+- Added minimal loopback liveness check `GET /api/health`, read-only `python backup.py verify <file>`, safe 30-day cancelled-row pruning (`POST /api/archive-requests`) on Cloudflare Office Connect, and self-service **Sign out other devices now** in the password modal.
+- Added GitHub Actions CI concurrency cancellation and removed duplicate branch push triggers; added README badges and updated `cloud/DEPLOYMENT.md`.
+- Protected `cloud/wrangler.jsonc` and `cloud/wrangler.json` in `.gitignore`.
+
+## Phase 12 — 2026-12-20
+- Added explicit CEO/HEAD **repeat-opportunity renewal cycles** (`opportunity_cycle`, `POST /api/opportunity-reopen`) preserving immutable `WON`/`LOST` history and sticky opt-outs.
+- Replaced sidebar Unicode glyphs with crisp inline `aria-hidden` SVG icons; added `aria-current="page"`, `/` search shortcut, modal focus restoration, and `ETag`/`304` static asset caching.
+- Fixed 6 UI issues discovered during live browser walkthrough (immediate Activity log refresh after `Backup now`, top-aligned `<main>`, CEO badge height, single-line INR currency formatting, empty-search copy, duplicate role label).
+- Reused WDQS policy-compliant `User-Agent` and classified `HTTP 429` as `RATE_LIMITED`.
+
+## Phase 11 — 2026-12-20
+- Wired multi-region (`Andhra Pradesh`, `Telangana`, `Karnataka`, `Tamil Nadu`, `Maharashtra`), `query_offset`, and `include_subclasses` discovery campaigns end-to-end.
+- Added `python worker.py --smoke-ai` and tuned live local `qwen3:4b` prompts (`~2.3s` exact research quote, `~3.4s` MOMO-signed 46-word draft).
+- Added search/source filters across departments, forced initial-password banner, Command Centre period-over-period delta chips, inline SVG MOMO brand mark in Office Connect, CEO `POST /api/backup`, formula-safe redacted `GET /api/export/pipeline.csv`, and Node 20–compatible `cloud/test_relay_compat.mjs`.
+
+## Phase 10 — 2026-12-20
+- **10A (Critical fixes):** Fixed P0 Windows `os.fsync()` `'rb'` backup regression (`r+b`), unclosed SQLite handle in tests, pre-filter `LIMIT 100` activity visibility, swallowed domain error messages, 180s unified staleness threshold, and UTF-8 reads.
+- **10B (Security & concurrency):** `ThreadingHTTPServer` with 15s timeout, SQLite WAL mode, strict JSON parsing, `Referrer-Policy` / `Permissions-Policy`, per-username exponential login backoff, password change/reset/session revocation, HR peer-deactivation guard, database-level immutability triggers across 6 ledger tables, optional two-person Segregation of Duties (`workspace_policy`), and best-effort OS ACL hardening (`icacls`/`chmod`).
+- **10C (Performance):** Eliminated N+1 queries across 4 views, added 8 indexes, modular `/api/section/*` pagination, and fair round-robin worker scheduling with adaptive sleep.
+- **10D (Research & diagnostics):** `python worker.py --diagnose`, loopback-only `.data/worker.json` tuning (`keep_alive='5m'`), `<think>` leak detection, richer Wikidata SPARQL (`schema:description`, area labels), 20 fictional fixtures/sector, manual organisation intake, expanded English/Telugu stop hints, and immutable `ai_feedback` ledger.
+- **10E (UI polish):** Hash routing, modal `← Back` navigation, deactivation impact counts, consistent IST timestamps, live email word counter, accessible SVG trend chart, and print-only internal deal summaries.
+- **10F (Office Connect):** Web Crypto `timingSafeEqual()`, structured error logs, custom HTTPS origin support, `backup_status`/`bridge_error`/`imported_requests` snapshot parity, `cloud/wrangler.jsonc.example` with logs/traces enabled, and `Verify-All.ps1`.
+
+## Phases 1–9 — Prior Foundation
+- Local SQLite workspace, RBAC (6 roles), Wikidata/synthetic research worker, evidence-based qualification rubric & sticky opt-outs, daily IST workstation, draft-only email intelligence, supervised sales closing, CEO Command Centre, and optional Cloudflare Worker/D1 Office Connect relay.

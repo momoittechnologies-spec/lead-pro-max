@@ -16,6 +16,10 @@ if ($LASTEXITCODE -ne 0) { Write-Warning "Diagnose reported non-zero (check Olla
 Write-Host "`n=== 3. JavaScript syntax checks ==="
 node --check app.js
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+node --check ui/format.js
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+node --check ui/charts.js
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 node --check cloud/worker.mjs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

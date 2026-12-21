@@ -43,8 +43,12 @@ class ResearchHTTP(unittest.TestCase):
         st,_,hraw=self.req('/api/health')
         self.assertEqual(st,200)
         hdata=json.loads(hraw)
-        self.assertEqual((hdata['ok'],hdata['outreach_enabled']),(True,False))
+        self.assertEqual((hdata['ok'],hdata['version'],hdata['outreach_enabled']),(True,'14.0',False))
         self.assertNotIn('workspace',hdata)
+        for asset in ('/ui/format.js','/ui/charts.js'):
+            ast,ahdrs,_=self.req(asset)
+            self.assertEqual(ast,200)
+            self.assertTrue(ahdrs['ETag'])
         endpoint='/api/command-centre'
         self.assertEqual(self.req(endpoint)[0],401)
         cookie,csrf,_=self.login('ceo')
