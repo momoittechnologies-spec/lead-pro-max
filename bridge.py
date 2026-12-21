@@ -92,8 +92,7 @@ def import_request(db,workspace,job,now=None):
     now=int(time.time()) if now is None else now
     if not isinstance(job,dict) or set(job)!={'id','sector','limit_count','expires','token'} or not valid(job['id'],ID) or not valid(job['token'],HEX) or job['sector'] not in research.SECTORS or type(job['limit_count']) is not int or not 1<=job['limit_count']<=20 or type(job['expires']) is not int or not now<job['expires']<=now+360:
         raise ValueError('Invalid cloud request')
-    if not worker.office_open(datetime.fromtimestamp(now,w.IST)):
-        return 'DEFER'
+    # v21.0.0: 24/7 continuous operation (office-hour restriction removed).
     db.execute('BEGIN IMMEDIATE')
     try:
         receipt=db.execute('SELECT sector,limit_count FROM bridge_import WHERE workspace=? AND request_id=?',(workspace,job['id'])).fetchone()
@@ -178,7 +177,7 @@ def sync(db,workspace,cfg,state,transport=post):
         return False
 
 def pull(db,workspace,cfg,transport=post,clock=time.time):
-    if cfg['mode']=='live' or not worker.office_open(datetime.fromtimestamp(clock(),w.IST)):
+    if cfg['mode']=='live':
         return False
     response=transport(cfg,'claim',{'mode':cfg['mode']})
     if set(response)!={'job'}:
@@ -214,23 +213,20 @@ def run(cfg,once=False):
         db=connect(DB)
         try:
             local_ceo(db,'demo')
-            print('LEAD PRO MAX Office Connect | '+cfg['mode']+' | office hours 09:00–17:00 IST',flush=True)
+            print('LEAD PRO MAX Office Connect | '+cfg['mode']+' | 24/7 continuous',flush=True)
             next_sync=next_claim=next_backup=0.0
             while True:
                 tick=time.monotonic()
-                opened=worker.office_open()
-                if opened and tick>=next_backup:
+                if tick>=next_backup:
                     research.heartbeat(db,'demo',cfg['mode'],'CHECKING',int(time.time()))
                     backup_if_due(db,'demo',DB,int(time.time()))
                     research.heartbeat(db,'demo',cfg['mode'],'IDLE',int(time.time()))
                     next_backup=tick+BACKUP_RETRY
                 if tick>=next_sync:
-                    if not opened:
-                        research.heartbeat(db,'demo',cfg['mode'],'PAUSED_OUTSIDE_HOURS',int(time.time()))
-                    if not sync(db,'demo',cfg,'READY' if opened else 'PAUSED'):
+                    if not sync(db,'demo',cfg,'READY'):
                         print('Cloud relay unavailable; local work remains independent.',flush=True)
                     next_sync=tick+SYNC_EVERY
-                if opened and tick>=next_claim:
+                if tick>=next_claim:
                     try:
                         if pull(db,'demo',cfg):
                             print('Remote request saved as a local synthetic campaign.',flush=True)
@@ -238,15 +234,12 @@ def run(cfg,once=False):
                         mark(db,'demo',state='OFFLINE',error=error_category(exc))
                         print('Remote import not acknowledged; lease recovery will retry.',flush=True)
                     next_claim=tick+CLAIM_EVERY
-                did_work=False
-                if worker.office_open():
-                    # Recheck after network or backup delay. Never start local job outside hours.
-                    outcome=worker.step(db,'demo',cfg['mode'])
-                    did_work=(outcome!='idle')
-                    print(outcome,flush=True)
+                outcome=worker.step(db,'demo',cfg['mode'])
+                did_work=(outcome!='idle')
+                print(outcome,flush=True)
                 if once:
                     break
-                time.sleep((1 if did_work else 15) if worker.office_open() else 60)
+                time.sleep(1 if did_work else 15)
         except KeyboardInterrupt:
             print('Office bridge stopping.',flush=True)
         finally:

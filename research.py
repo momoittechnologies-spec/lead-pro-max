@@ -501,6 +501,89 @@ def retry_campaign(db,user,campaign_id):
         db.execute("UPDATE campaign SET state='QUEUED',token=NULL,expires=NULL,attempts=0,message='' WHERE workspace=? AND id=?",(ws,cid))
         identity.audit(db,user,'CAMPAIGN_REQUEUED',f"{row['title']} ({row['source']}) queued for retry")
 
+def delete_campaign(db,user,campaign_id):
+    """Delete an ERROR or QUEUED campaign that has no imported research_input records."""
+    if user['role'] not in identity.MANAGERS: raise PermissionError()
+    if not isinstance(campaign_id,str) or not campaign_id.strip(): raise ValueError('Invalid campaign id')
+    cid=campaign_id.strip(); ws=user['workspace']
+    with db:
+        row=db.execute('SELECT id,title,source,state FROM campaign WHERE workspace=? AND id=?',(ws,cid)).fetchone()
+        if not row or row['state'] not in ('ERROR','QUEUED'):
+            raise ValueError('Only queued or failed campaigns can be deleted.')
+        if db.execute('SELECT 1 FROM research_input WHERE workspace=? AND campaign_id=? LIMIT 1',(ws,cid)).fetchone():
+            raise ValueError('Campaign has linked lead records and cannot be deleted.')
+        db.execute('DELETE FROM campaign WHERE workspace=? AND id=?',(ws,cid))
+        identity.audit(db,user,'CAMPAIGN_DELETED',f"{row['title']} ({row['source']}) removed")
+
+_NL_SECTOR_WORDS = (
+    ('PHARMACY', ('pharmacy','pharmacies','chemist','chemists','medical shop','medical store','drugstore','pharma')),
+    ('BANKING', ('bank','banks','banking','credit union','financial institution')),
+    ('HOSPITALITY', ('hotel','hotels','resort','resorts','lodge','lodges','hospitality','inn')),
+    ('EDUCATION', ('university','universities','college','colleges','school','schools','education','campus','institute')),
+    ('HEALTHCARE', ('hospital','hospitals','clinic','clinics','healthcare','medical center','medical centre','health')),
+)
+_NL_CITY_ALIASES = {
+    'vizag': ('Andhra Pradesh','Visakhapatnam'), 'visakhapatnam': ('Andhra Pradesh','Visakhapatnam'),
+    'vijayawada': ('Andhra Pradesh','Vijayawada'), 'vja': ('Andhra Pradesh','Vijayawada'),
+    'tirupati': ('Andhra Pradesh','Tirupati'), 'guntur': ('Andhra Pradesh','Guntur'),
+    'kadapa': ('Andhra Pradesh','Kadapa'), 'cuddapah': ('Andhra Pradesh','Kadapa'),
+    'hyderabad': ('Telangana','Hyderabad'), 'hyd': ('Telangana','Hyderabad'),
+    'warangal': ('Telangana','Warangal'),
+    'bengaluru': ('Karnataka','Bengaluru'), 'bangalore': ('Karnataka','Bengaluru'), 'blr': ('Karnataka','Bengaluru'),
+    'mysuru': ('Karnataka','Mysuru'), 'mysore': ('Karnataka','Mysuru'),
+    'mangaluru': ('Karnataka','Mangaluru'), 'mangalore': ('Karnataka','Mangaluru'),
+    'chennai': ('Tamil Nadu','Chennai'), 'madras': ('Tamil Nadu','Chennai'),
+    'coimbatore': ('Tamil Nadu','Coimbatore'), 'madurai': ('Tamil Nadu','Madurai'),
+    'mumbai': ('Maharashtra','Mumbai'), 'bombay': ('Maharashtra','Mumbai'),
+    'pune': ('Maharashtra','Pune'), 'poona': ('Maharashtra','Pune'),
+    'nagpur': ('Maharashtra','Nagpur'),
+    'kochi': ('Kerala','Kochi'), 'cochin': ('Kerala','Kochi'),
+    'thiruvananthapuram': ('Kerala','Thiruvananthapuram'), 'trivandrum': ('Kerala','Thiruvananthapuram'),
+    'kozhikode': ('Kerala','Kozhikode'), 'calicut': ('Kerala','Kozhikode'),
+    'ahmedabad': ('Gujarat','Ahmedabad'), 'surat': ('Gujarat','Surat'),
+    'vadodara': ('Gujarat','Vadodara'), 'baroda': ('Gujarat','Vadodara'),
+}
+
+def parse_natural_query(text):
+    """Parse a plain-English discovery request into strictly enumerated campaign fields."""
+    if not isinstance(text,str) or not text.strip():
+        raise ValueError('Type what you want to find, e.g. "Find 10 hospitals in Vijayawada".')
+    raw=text.strip()[:240]
+    low=' '.join(re.sub(r'[^a-z0-9\s]+',' ',raw.casefold()).split())
+    # 1. Sector detection
+    sector=None
+    for code,words in _NL_SECTOR_WORDS:
+        if any(re.search(r'\b'+re.escape(w)+r'\b',low) for w in words):
+            sector=code; break
+    if not sector:
+        raise ValueError('Mention an industry: hospitals, pharmacies, banks, hotels, or universities.')
+    # 2. City / state detection
+    region=REGION; city=''
+    for alias,(reg,ct) in _NL_CITY_ALIASES.items():
+        if re.search(r'\b'+re.escape(alias)+r'\b',low):
+            region,city=reg,ct; break
+    else:
+        for reg in REGIONS:
+            if reg.casefold() in low:
+                region=reg; break
+    # 3. Count detection (clamped 1..20)
+    m=re.search(r'\b(\d{1,3})\b',low)
+    limit_count=max(1,min(20,int(m.group(1)))) if m else 10
+    # 4. Source selection
+    if any(w in low for w in ('demo','sample','fictional','synthetic','sandbox','test')):
+        source='DEMO'; city=''
+    elif 'wikidata' in low:
+        source='WIKIDATA'; city=''
+    else:
+        source='OVERPASS' if city or 'osm' in low or 'openstreetmap' in low or 'overpass' in low else 'WIKIDATA'
+    sector_label=SECTORS[sector][0]
+    scope=f'{city}, {region}' if city else region
+    title=f'{sector_label} · {scope}'[:100]
+    return {
+        'query':raw, 'title':title, 'sector':sector, 'sector_label':sector_label,
+        'region':region, 'city':city, 'source':source, 'limit_count':limit_count,
+    }
+
 def manual_lead(db,user,name,synthetic,source_ref,evidence):
     """Operator-entered organisation record with provenance (no personal contacts)."""
     if user['role'] not in identity.MANAGERS|{'EXECUTIVE'}: raise PermissionError()

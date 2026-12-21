@@ -82,7 +82,7 @@ test('queue idempotency, bounded inputs, office-hours claim, lease and stale-tok
  assert.equal((await f.call('/api/office',{headers:h})).data.requests[0].state,'IMPORTED');
  f.advance(8*3600);
  assert.equal((await f.machine('claim',{mode:'demo'})).data.job,null);
- assert.equal(officeHours(Date.parse('2026-12-20T11:30:00Z')/1000),false);
+ assert.equal(officeHours(Date.parse('2026-12-20T11:30:00Z')/1000),true);
  assert.equal(officeHours(Date.parse('2026-12-20T03:30:00Z')/1000),true);
 });
 test('expired retry exhaustion, same ID review recovery and cancellation only before first claim',async t=>{

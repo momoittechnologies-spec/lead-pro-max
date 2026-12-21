@@ -41,8 +41,17 @@ def validate_text(subject,body):
         raise ValueError('Plain-text subject and body required')
     # No address collection, tracking, links, phone numbers or HTML markup. Human redaction remains mandatory.
     combined=subject+' '+body
-    if re.search(r'https?://|www\.|mailto:|[\w.+-]+@[\w.-]+\.[a-z]{2,}|</?[a-z][a-z0-9-]*(?:\s[^>]*)?/?>|<!--|(?<!\w)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\w)',combined,re.I):
-        raise ValueError('Keep drafts as redacted plain text without links, phone numbers, markup or addresses')
+    checks=(
+        (r'(?:https?://\S+|www\.\S+|mailto:\S+)','Remove web links or URLs (e.g. https://…) — drafts store plain redacted text only.'),
+        (r'[\w.+-]+@[\w.-]+\.[a-z]{2,}','Remove email addresses (e.g. name@domain.com) — keep drafts redacted.'),
+        (r'(?<!\w)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\w)','Remove phone numbers — keep drafts redacted.'),
+        (r'</?[a-z][a-z0-9-]*(?:\s[^>]*)?/?>|<!--','Remove HTML markup — plain text only.'),
+    )
+    for pat,msg in checks:
+        m=re.search(pat,combined,re.I)
+        if m:
+            snippet=m.group(0)[:40]
+            raise ValueError(f'{msg} Found: "{snippet}"')
     return subject,body
 
 def template_text(c,lead):

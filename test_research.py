@@ -114,10 +114,10 @@ class Research(unittest.TestCase):
         with self.assertRaises(ValueError): research.make_query('HEALTHCARE',21)
         with self.assertRaises(ValueError): research.request_json('https://evil.invalid/')
     def test_office_hours(self):
-        # 03:30 UTC = 09:00 IST; 11:30 UTC = 17:00 IST.
-        self.assertFalse(worker.office_open(datetime(2026,12,20,3,29,tzinfo=timezone.utc)))
+        # v21.0.0: 24/7 continuous operation (no 9–5 IST restriction).
+        self.assertTrue(worker.office_open(datetime(2026,12,20,3,29,tzinfo=timezone.utc)))
         self.assertTrue(worker.office_open(datetime(2026,12,20,3,30,tzinfo=timezone.utc)))
-        self.assertFalse(worker.office_open(datetime(2026,12,20,11,30,tzinfo=timezone.utc)))
+        self.assertTrue(worker.office_open(datetime(2026,12,20,11,30,tzinfo=timezone.utc)))
     def test_interruption_retry_limit(self):
         self.campaign()
         for now in (1,301,601): self.assertIsNotNone(research.claim_campaign(self.db,'demo','DEMO',now))
@@ -364,3 +364,35 @@ class Research(unittest.TestCase):
         self.assertFalse(pairs[1]['cross_source'])
         self.assertEqual(pairs[1]['ratio'],1.0)
         self.assertEqual({pairs[1]['a_id'],pairs[1]['b_id']},{'d1','d2'})
+
+    def test_phase21_legal_suffix_dnc_smart_discover_and_campaign_delete(self):
+        import identity, qualification, emaildesk
+        # 1. Legal-suffix stripping closes the DNC bypass.
+        self.assertEqual(identity.normalize_org_name('Orchid Retail'),'orchidretail')
+        self.assertEqual(identity.normalize_org_name('Orchid Retails Pvt Ltd'),'orchidretails')
+        with self.db:
+            self.db.execute("UPDATE lead SET permission='BLOCKED' WHERE id='1'") # Orchid Retail
+            self.db.execute("INSERT INTO lead(workspace,id,name,source) VALUES('demo','csv:orchid','Orchid Retails Pvt Ltd','CSV import')")
+        qv=qualification.view(self.db,self.manager,identity.board(self.db,self.manager))
+        self.assertTrue(qv['items']['csv:orchid']['dnc_name_match'])
+        prev=research.import_csv(self.db,self.manager,'name,note\nOrchid Retails Private Limited,Test\n',True,'Fictional',dry_run=True)
+        self.assertEqual(len(prev['dnc_warnings']),1)
+        # 2. Natural-language smart discovery parser (aliases, count clamping, sources).
+        p1=research.parse_natural_query('Find 12 hospitals in vizag')
+        self.assertEqual((p1['sector'],p1['region'],p1['city'],p1['source'],p1['limit_count']),('HEALTHCARE','Andhra Pradesh','Visakhapatnam','OVERPASS',12))
+        p2=research.parse_natural_query('Get 50 banks in Bangalore')
+        self.assertEqual((p2['sector'],p2['city'],p2['limit_count']),('BANKING','Bengaluru',20))
+        p3=research.parse_natural_query('5 sample hotels')
+        self.assertEqual((p3['sector'],p3['source'],p3['limit_count']),('HOSPITALITY','DEMO',5))
+        with self.assertRaises(ValueError):
+            research.parse_natural_query('find me something cool')
+        # 3. Campaign delete removes empty QUEUED/ERROR campaigns and rejects campaigns with leads.
+        cid=research.create_campaign(self.db,self.manager,'Temp Empty','HEALTHCARE','DEMO',2)
+        with self.assertRaises(PermissionError):
+            research.delete_campaign(self.db,self.hr,cid)
+        research.delete_campaign(self.db,self.manager,cid)
+        self.assertIsNone(self.db.execute('SELECT 1 FROM campaign WHERE id=?',(cid,)).fetchone())
+        # 4. Pinpointed email draft validation errors.
+        with self.assertRaises(ValueError) as ctx:
+            emaildesk.validate_text('Hello','Visit https://example.org for details')
+        self.assertIn('https://example.org',str(ctx.exception))

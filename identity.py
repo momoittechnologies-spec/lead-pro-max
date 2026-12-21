@@ -192,8 +192,16 @@ def audit(db,user,event,detail,lead=None):
     db.execute('INSERT INTO activity(workspace,lead_id,actor,event,detail,created) VALUES(?,?,?,?,?,?)',
         (user['workspace'],lead,user['id'],event,detail,int(time.time())))
 
+_LEGAL_SUFFIX_RE = re.compile(
+    r'\b(?:private\s+limited|pvt\s+ltd|private|pvt|limited|ltd|llp|inc|incorporated|corp|corporation|co|company|and)\b',
+    re.I,
+)
+
 def normalize_org_name(name):
-    return re.sub(r'[^a-z0-9]+','',name.casefold()) if isinstance(name,str) else ''
+    if not isinstance(name,str): return ''
+    cleaned=re.sub(r'[^a-z0-9\s]+',' ',name.casefold())
+    cleaned=_LEGAL_SUFFIX_RE.sub(' ',cleaned)
+    return re.sub(r'\s+','',cleaned)
 
 def blocked_matches(db, workspace, name):
     """Advisory normalized-name check against DO_NOT_CONTACT leads (no auto-blocking)."""

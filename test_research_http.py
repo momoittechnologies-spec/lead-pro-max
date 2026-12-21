@@ -43,7 +43,7 @@ class ResearchHTTP(unittest.TestCase):
         st,_,hraw=self.req('/api/health')
         self.assertEqual(st,200)
         hdata=json.loads(hraw)
-        self.assertEqual((hdata['ok'],hdata['version'],hdata['outreach_enabled']),(True,'20.0',False))
+        self.assertEqual((hdata['ok'],hdata['version'],hdata['outreach_enabled']),(True,'21.0',False))
         self.assertNotIn('workspace',hdata)
         for asset in ('/ui/format.js','/ui/charts.js'):
             ast,ahdrs,_=self.req(asset)
@@ -342,12 +342,25 @@ class ResearchHTTP(unittest.TestCase):
         st,_,raw=self.req('/api/fetch-page-summary',{'url':'http://127.0.0.1/'},c,csrf)
         self.assertEqual(st,400)
         self.assertIn('Non-public',json.loads(raw)['error'])
-        # Phase 20: health version 20.0, city list in /api/office, valid & invalid OVERPASS city.
+        # Phase 21: health version 21.0 (24/7), favicon.ico 200, smart-discover, campaign-delete.
+        st,hdrs,raw=self.req('/favicon.ico')
+        self.assertEqual(st,200)
+        self.assertIn('svg',hdrs['Content-Type'])
         st,_,raw=self.req('/api/health')
-        self.assertEqual((st,json.loads(raw)['version']),(200,'20.0'))
+        hd=json.loads(raw)
+        self.assertEqual((st,hd['version'],hd['schedule']),(200,'21.0','24/7'))
         self.assertIn('Vijayawada',office['research']['cities']['Andhra Pradesh'])
         st,_,raw=self.req('/api/campaign',{'title':'Bad City','sector':'HEALTHCARE','source':'OVERPASS','region':'Andhra Pradesh','city':'Hyderabad','limit_count':5,'approve_public_source':True},c,csrf)
         self.assertEqual(st,400)
+        st,_,raw=self.req('/api/smart-discover',{'query':'Find 7 pharmacies in vizag','confirm':False},c,csrf)
+        self.assertEqual(st,200)
+        sp=json.loads(raw)['parsed']
+        self.assertEqual((sp['sector'],sp['region'],sp['city'],sp['source'],sp['limit_count']),('PHARMACY','Andhra Pradesh','Visakhapatnam','OVERPASS',7))
+        st,_,raw=self.req('/api/smart-discover',{'query':'Find 5 hotels in Kochi','confirm':True,'approve_public_source':True},c,csrf)
+        self.assertEqual(st,200)
+        del_cid=json.loads(raw)['campaign_id']
+        self.assertEqual(self.req('/api/campaign-delete',{'campaign':del_cid},e3,ec3)[0],403)
+        self.assertEqual(self.req('/api/campaign-delete',{'campaign':del_cid},c,csrf)[0],200)
         st,_,raw=self.req('/api/campaign',{'title':'OSM Vizag','sector':'HEALTHCARE','source':'OVERPASS','region':'Andhra Pradesh','city':'Visakhapatnam','limit_count':5,'approve_public_source':True},c,csrf)
         self.assertEqual(st,200)
         # Phase 19: campaign retry rejects non-ERROR campaign (400) and non-managers (403).

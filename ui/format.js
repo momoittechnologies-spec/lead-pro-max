@@ -17,6 +17,8 @@ window.LPMFormat = Object.freeze({
     return n;
   },
   humanLabel: s => String(s).replaceAll('_', ' ').toLowerCase().replace(/^./, c => c.toUpperCase()),
+  plural: (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's')),
+  isHexId: s => typeof s === 'string' && /^[a-f0-9]{32}$/.test(s),
   istStamp: t => new Intl.DateTimeFormat('en-IN', {
     timeZone: 'Asia/Kolkata',
     dateStyle: 'medium',

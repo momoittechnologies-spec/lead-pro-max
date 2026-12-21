@@ -17,7 +17,7 @@ const nowSeconds=()=>Math.floor(Date.now()/1000);
 const eq=async(a,b)=>{if(typeof a!=='string'||typeof b!=='string')return false;const [ha,hb]=await Promise.all([crypto.subtle.digest('SHA-256',enc.encode(a)),crypto.subtle.digest('SHA-256',enc.encode(b))]);if(typeof crypto.subtle.timingSafeEqual==='function')return crypto.subtle.timingSafeEqual(ha,hb);const va=new Uint8Array(ha),vb=new Uint8Array(hb);let n=0;for(let i=0;i<va.length;i++)n|=va[i]^vb[i];return n===0;};
 const validOrigin=s=>{if(typeof s!=='string')return false;try{const u=new URL(s);return u.protocol==='https:'&&u.origin===s&&!u.username&&!u.password&&!u.port&&/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/.test(u.hostname)&&u.hostname!=='localhost';}catch{return false;}};
 const configured=async env=>validOrigin(env.PUBLIC_ORIGIN)&&HEX.test(env.CEO_KEY_SHA256||'')&&HEX.test(env.BRIDGE_KEY_SHA256||'')&&!(await eq(env.CEO_KEY_SHA256,env.BRIDGE_KEY_SHA256))&&env.DB;
-const officeHours=t=>{const h=new Date((t+19800)*1000).getUTCHours();return h>=9&&h<17;};
+const officeHours=()=>true;
 const exact=(obj,keys)=>obj!==null&&typeof obj==='object'&&!Array.isArray(obj)&&Object.keys(obj).length===keys.length&&keys.every(k=>Object.hasOwn(obj,k));
 const match=(v,pattern)=>typeof v==='string'&&pattern.test(v);
 const isInteger=(v,min=0,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(v)&&v>=min&&v<=max;

@@ -264,8 +264,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_response(304); self.send_header('ETag',etag); self.send_header('Cache-Control','no-cache'); self.end_headers(); return
                 return self.respond(200,payload,mime,extra_headers={'ETag':etag,'Cache-Control':'no-cache'})
             return self.respond(200,payload,mime)
+        if self.path=='/favicon.ico':
+            svg=b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#2447ee"/><stop offset="100%" stop-color="#11bfae"/></linearGradient></defs><rect width="48" height="48" rx="12" fill="url(#g)"/><path d="M12 34V14h6l6 10 6-10h6v20h-5V23l-7 10-7-10v11z" fill="#fff"/></svg>'
+            return self.respond(200,svg,'image/svg+xml',extra_headers={'Cache-Control':'public, max-age=86400'})
         if self.path=='/api/health':
-            return self.respond(200,{'ok':True,'version':'20.0','outreach_enabled':False})
+            return self.respond(200,{'ok':True,'version':'21.0','outreach_enabled':False,'schedule':'24/7'})
         try: path=urlsplit(self.path)
         except ValueError: return self.respond(400,{'error':'Invalid request path'})
         valid_sections={'/api/section/'+s for s in ('bootstrap','leads','research','qualification','workstation','email','sales','activity','team')}
@@ -431,6 +434,18 @@ class Handler(BaseHTTPRequestHandler):
                     research.retry_research(db,user,data['lead'])
                 elif self.path=='/api/campaign-retry':
                     research.retry_campaign(db,user,data['campaign'])
+                elif self.path=='/api/campaign-delete':
+                    research.delete_campaign(db,user,data['campaign'])
+                elif self.path=='/api/smart-discover':
+                    if user['role'] not in identity.MANAGERS: raise PermissionError()
+                    parsed=research.parse_natural_query(data.get('query',''))
+                    if data.get('confirm') is True:
+                        if parsed['source'] in research.PUBLIC_SOURCES and data.get('approve_public_source') is not True:
+                            raise PermissionError('Confirm public-source discovery to start this campaign.')
+                        cid=research.create_campaign(db,user,parsed['title'],parsed['sector'],parsed['source'],parsed['limit_count'],
+                            region=parsed['region'],city=parsed['city'])
+                        return self.respond(200,{'ok':True,'campaign_id':cid,'parsed':parsed})
+                    return self.respond(200,{'ok':True,'parsed':parsed})
                 elif self.path=='/api/manual-lead':
                     research.manual_lead(db,user,data['name'],data['synthetic'],data['source_ref'],data['evidence'])
                 elif self.path=='/api/ai-feedback':

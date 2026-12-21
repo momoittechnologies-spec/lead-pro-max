@@ -109,11 +109,10 @@ def snapshot(db, ws, source, days, now):
     campaign_states=Counter('EXPIRED' if c['state']=='RUNNING' and c['expires']<=now else c['state'] for c in campaigns)
     draft_expired = count(drafts.values(),lambda d:d['state']=='RUNNING' and d['expires']<=now)
     heartbeat = next(iter(rows('worker_heartbeat','mode,state,updated')),None)
-    local_hour=datetime.fromtimestamp(now,w.IST).hour
-    worker = {'office_hours':9<=local_hour<17,'status':'NO_HEARTBEAT','mode':None,'state':None,'updated':None,'age_seconds':None,'source_compatible':False,'qwen_compatible':False}
+    worker = {'office_hours':True,'schedule':'24/7','status':'NO_HEARTBEAT','mode':None,'state':None,'updated':None,'age_seconds':None,'source_compatible':False,'qwen_compatible':False}
     if heartbeat:
         age=now-heartbeat['updated']
-        status='CLOCK_SKEW' if age<0 else 'STOPPED' if heartbeat['state']=='STOPPED' else 'STALE' if age>HEARTBEAT_MAX_AGE else 'PAUSED' if heartbeat['state']=='PAUSED_OUTSIDE_HOURS' else 'RECENT_HEARTBEAT'
+        status='CLOCK_SKEW' if age<0 else 'STOPPED' if heartbeat['state']=='STOPPED' else 'STALE' if age>HEARTBEAT_MAX_AGE else 'RECENT_HEARTBEAT'
         compatible=heartbeat['mode'] in (('demo','local-ai') if source=='SYNTHETIC' else ('live',))
         worker.update(heartbeat,age_seconds=age,status=status,source_compatible=compatible,qwen_compatible=compatible and heartbeat['mode']!='demo')
     def first_times(records,key,stamp):
@@ -173,7 +172,7 @@ def snapshot(db, ws, source, days, now):
     alert(unreviewed_evidence+stale_reviews,'Evidence reviews','qualification','Unreviewed evidence or stale review policy.','REVIEW')
     worker_pending=research_counts['queued']+research_counts['expired']+campaign_states['QUEUED']+campaign_states['EXPIRED']+draft_states['QUEUED']+draft_expired
     if worker_pending and (worker['status']!='RECENT_HEARTBEAT' or not worker['source_compatible'] or (draft_states['QUEUED'] and not worker['qwen_compatible'])):
-        alert(worker_pending,'Worker queue needs attention','research','Worker paused, stale, stopped or not in matching mode; check office hours and status.')
+        alert(worker_pending,'Worker queue needs attention','research','Worker paused, stale, stopped or not in matching mode; check worker status and mode.')
     infra=next(iter(rows('bridge_runtime','state,updated,last_sync,last_backup,backup_status,error')),None)
     imports=db.execute('SELECT count(*) FROM bridge_import WHERE workspace=?',(ws,)).fetchone()[0]
     fb_counts=dict(Counter(r['rating'] for r in rows('ai_feedback','rating')))

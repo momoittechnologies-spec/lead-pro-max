@@ -44,7 +44,9 @@ def event(db,user,row,name,note,now,source=''):
     db.execute('INSERT INTO deal_event(workspace,deal_id,event,actor,note,source_ref,created) VALUES(?,?,?,?,?,?,?)',
                (user['workspace'],row['id'],name,user['id'],note,source,now))
     db.execute('UPDATE sales_deal SET updated=? WHERE workspace=? AND id=?',(now,user['workspace'],row['id']))
-    identity.audit(db,user,name,'Sales workspace activity recorded',row['lead_id'])
+    lead_row=db.execute('SELECT name FROM lead WHERE workspace=? AND id=?',(user['workspace'],row['lead_id'])).fetchone()
+    label=lead_row['name'] if lead_row else 'deal'
+    identity.audit(db,user,name,f'{name.replace("SALES_","").replace("_"," ").capitalize()} · {label}',row['lead_id'])
 
 def set_stage(db,user,deal,stage,now):
     db.execute('UPDATE sales_deal SET stage=?,updated=? WHERE workspace=? AND id=?',(stage,now,user['workspace'],deal))

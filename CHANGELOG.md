@@ -2,6 +2,16 @@
 
 All notable releases of **LEAD PRO MAX** by **MOMO IT TECHNOLOGIES**.
 
+## Phase 21 (`v21.0.0`) — 2026-12-21
+- **24/7 Continuous Operation:** Removed the `09:00–17:00 IST` time constraint across `worker.py`, `bridge.py`, `commandcentre.py`, `cloud/worker.mjs`, and `cloud/ui.mjs`. Local workers and Office Connect now operate 24/7 whenever online.
+- **AI-First Plain-English Lead Discovery (`POST /api/smart-discover`):** Added natural-language discovery bar with one-click starter chips (`Hospitals in Vijayawada`, `Pharmacies in Bengaluru`, `Banks in Hyderabad`, `Hotels in Kochi`, `Sample demo`), city aliases (`vizag`, `bangalore`, `hyd`, `cochin`, `trivandrum`, `baroda`), automatic directory/bbox selection, and one-click launch.
+- **Critical DNC & UX Fixes (paying-customer audit remediation):**
+  - Stripped legal suffixes (`Pvt Ltd`, `Private Limited`, `Ltd`, `LLP`, `Inc`, `Corp`, `Co`) in `identity.normalize_org_name()`, closing the fuzzy DNC bypass (`Orchid Retail` vs `Orchid Retails Pvt Ltd`).
+  - Upgraded `#/board` DNC badges to fuzzy `>= 0.86` matching (`qualification.py`) and added **Delete** on queued/errored campaigns without linked leads (`POST /api/campaign-delete`).
+  - Overhauled responsive CSS (`minmax(0,1fr)`, `min-width:0`, scrollable mobile nav, balanced `#/board` toolbar, compact 2-column card actions) eliminating horizontal overflow across `390×844`, `1024×768`, and `1440×900`.
+  - Added `hashchange` routing, logout hash reset, role-aware landing views (`CEO → command`, `HR → team`, `Sales → sales`, `Exec → workstation`, `Head/Supervisor → board`), hard `must_change_password` modal lock, unsaved-changes confirmation, checkbox attestation, valid-only `Add evidence` origin filtering, pre-submit permission reset warning, pinpointed email-draft validation errors, human-readable sales activity labels, hidden raw UUIDs in deal timeline, pluralization helper, inline SVG `/favicon.ico`, and upgraded SVG trend chart with Y-axis & value labels.
+- **Health endpoint version:** Bumped `GET /api/health` to `21.0` with `schedule: '24/7'`.
+
 ## Phase 20 (`v20.0.0`) — 2026-12-21
 - **Silent AI worker scheduling & ops hardening:** Updated `worker.py` to call `redirect_if_windowless('worker.log')` (after `--diagnose`/`--smoke-ai` early exits so terminal diagnostics remain on stdout). Added optional `-IncludeWorker` and `-WorkerMode demo|local-ai|live` (default `live`) parameters to `Install-Office-Schedule.ps1` to register a third silent `pythonw.exe` task (**LEAD PRO MAX AI Worker**), keeping the default 2-task install with a tip when omitted. Updated `Status-Office.ps1` (`LEAD PRO MAX AI Worker` + `worker.log`), `Stop-Office.ps1` (stops task and matching `worker.py` processes), and `Verify-All.ps1` (`node --check cloud/ui.mjs`).
 - **Curated discovery expansion (`research.py`):** Expanded from 3 to **5 curated sectors** by adding `PHARMACY` (`Pharmacies`, `wd:Q13107184`, OSM `amenity=pharmacy`) and `BANKING` (`Banks`, `wd:Q22687`, OSM `amenity=bank`), each with 20 fictional fixtures. Expanded from 5 states / 16 cities to **7 states / 22 curated city bounding boxes** by adding `Kerala` (`IN-KL`, `wd:Q1186`: `Kochi`, `Thiruvananthapuram`, `Kozhikode`) and `Gujarat` (`IN-GJ`, `wd:Q1061`: `Ahmedabad`, `Surat`, `Vadodara`).

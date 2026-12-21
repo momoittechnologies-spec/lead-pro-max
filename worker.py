@@ -13,10 +13,9 @@ from processlock import worker_lock
 
 IST=timezone(timedelta(hours=5,minutes=30))
 def office_open(now=None):
-    now=now or datetime.now(IST)
-    if now.tzinfo is None: raise ValueError('Timezone required')
-    local=now.astimezone(IST)
-    return 9<=local.hour<17
+    # v21.0.0: 24/7 continuous operation (9 AM–5 PM IST restriction removed).
+    if now is not None and now.tzinfo is None: raise ValueError('Timezone required')
+    return True
 
 def error_code(exc):
     if isinstance(exc, HTTPError):
@@ -195,7 +194,7 @@ def main():
     parser.add_argument('--mode',choices=('demo','local-ai','live'),default='demo',
       help='demo: synthetic discovery+simulated analysis; local-ai: synthetic discovery+Qwen; live: Wikidata+Qwen')
     parser.add_argument('--once',action='store_true',help='Process at most one queued item')
-    parser.add_argument('--after-hours-demo',action='store_true',help='Allow synthetic processing outside office hours')
+    parser.add_argument('--after-hours-demo',action='store_true',help='Deprecated no-op (worker now runs 24/7)')
     parser.add_argument('--diagnose',action='store_true',help='Run read-only environment & Ollama preflight checks')
     parser.add_argument('--check-live',action='store_true',help='With --diagnose, also verify Wikidata SPARQL connectivity')
     parser.add_argument('--check-overpass',action='store_true',help='With --diagnose, also verify OpenStreetMap Overpass connectivity (Vijayawada bbox)')
@@ -206,23 +205,17 @@ def main():
     if args.smoke_ai:
         raise SystemExit(smoke_ai())
     redirect_if_windowless('worker.log')
-    if args.mode=='live' and args.after_hours_demo: parser.error('Live mode must follow office hours')
     path=ROOT/'.data'/'demo.sqlite'
     if not path.exists(): parser.error('Start the office portal first.')
     with worker_lock(ROOT/'.data'/'worker.lock'):
         db=connect(path)
         if not db.execute("SELECT 1 FROM workspace WHERE id='demo'").fetchone(): parser.error('Start the office portal first.')
-        print(f'LEAD PRO MAX worker | {args.mode} | Office hours 09:00–17:00 IST',flush=True)
+        print(f'LEAD PRO MAX worker | {args.mode} | 24/7 continuous',flush=True)
         try:
             while True:
-                did_work=False
-                if office_open() or args.after_hours_demo:
-                    outcome=step(db,'demo',args.mode)
-                    did_work=(outcome!='idle')
-                    print(outcome,flush=True)
-                else:
-                    research.heartbeat(db,'demo',args.mode,'PAUSED_OUTSIDE_HOURS',int(time.time()))
-                    print('Paused until office hours',flush=True)
+                outcome=step(db,'demo',args.mode)
+                did_work=(outcome!='idle')
+                print(outcome,flush=True)
                 if args.once: break
                 time.sleep(1 if did_work else 15)
         except KeyboardInterrupt:

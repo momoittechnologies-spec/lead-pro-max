@@ -46,8 +46,8 @@ class Infrastructure(unittest.TestCase):
             with self.assertRaises((ValueError,TypeError)):
                 bridge.import_request(self.db,'demo',self.job|changes,self.now)
         after=int(datetime(2026,12,20,18,tzinfo=w.IST).timestamp())
-        self.assertEqual(bridge.import_request(self.db,'demo',self.job|{'expires':after+300},after),'DEFER')
-        self.assertEqual(self.db.execute('SELECT count(*) FROM bridge_import').fetchone()[0],0)
+        self.assertEqual(bridge.import_request(self.db,'demo',self.job|{'expires':after+300},after),'IMPORTED')
+        self.assertEqual(self.db.execute('SELECT count(*) FROM bridge_import').fetchone()[0],1)
     def test_lost_ack_replays_same_request_and_local_ai_work_survives(self):
         calls=[]
         def lost_ack(cfg,action,data):

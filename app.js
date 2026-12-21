@@ -1,19 +1,26 @@
 'use strict';
-const {$,el,roles,managers,plusMinutesLocal,plusDaysIso,humanLabel,istStamp,rupees,syntheticSource}=window.LPMFormat;
-let state=null,view='overview',submitAction=null,workDate=null,commandRequest=0,modalBackFn=null,noticeTimer=null,lastFocus=null;
+const {$,el,roles,managers,plusMinutesLocal,plusDaysIso,humanLabel,plural,isHexId,istStamp,rupees,syntheticSource}=window.LPMFormat;
+let state=null,view='overview',submitAction=null,workDate=null,commandRequest=0,modalBackFn=null,noticeTimer=null,lastFocus=null,formDirty=false,forcePwLock=false;
+const VALID_VIEWS=['command','overview','research','board','qualification','workstation','email','sales','team','activity'];
+function roleHome(role){return role==='CEO'?'command':role==='HR'?'team':role==='SALES'?'sales':role==='EXECUTIVE'?'workstation':'board'}
+function checkRow(name,label,checked=false){const l=el('label',undefined,'check-row');const i=document.createElement('input');i.type='checkbox';i.name=name;i.value='yes';i.checked=checked;l.append(i,el('span',label));return l}
 function showNotice(msg,isError=false){const n=$('notice');n.textContent=msg||'';n.className=isError?'error':'';clearTimeout(noticeTimer);if(msg&&!isError)noticeTimer=setTimeout(()=>{if(n.textContent===msg)n.textContent=''},6000)}
 async function api(path,body){
  const opt=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':state?.user.csrf||''},body:JSON.stringify(body)};
  const r=await fetch('/api/'+path,opt);const data=await r.json();if(!r.ok){const e=new Error(data.error||'Request failed');e.status=r.status;throw e}return data;
 }
 function signIn(){
- state=null;submitAction=null;view='overview';workDate=null;commandRequest++;$('command-content').replaceChildren();$('command-status').textContent='';$('command-source').value='ORG';$('command-days').value='30';
+ state=null;submitAction=null;view='overview';workDate=null;commandRequest++;formDirty=false;forcePwLock=false;
+ if(location.hash)history.replaceState(null,'',location.pathname);
+ $('command-content').replaceChildren();$('command-status').textContent='';$('command-source').value='ORG';$('command-days').value='30';
  if($('modal').open)$('modal').close();
- for(const id of ['metrics','recent','history','columns','members','services','campaigns','qual-summary','rubric-weights','qual-cards','fields','work-metrics','work-calendar','work-assignments','work-tasks','work-team','work-interactions','email-metrics','email-campaigns','email-drafts','email-reply-stats','sales-metrics','sales-incoming','sales-board','sales-meetings','sales-team'])$(id).replaceChildren();
+ for(const id of ['metrics','overview-quick','recent','history','columns','members','services','campaigns','qual-summary','rubric-weights','qual-cards','fields','work-metrics','work-calendar','work-assignments','work-tasks','work-team','work-interactions','email-metrics','email-campaigns','email-drafts','email-reply-stats','sales-metrics','sales-incoming','sales-board','sales-meetings','sales-team'])$(id).replaceChildren();
+ $('smart-preview').hidden=true;$('smart-preview').replaceChildren();$('smart-input').value='';
  for(const id of ['who','welcome','notice','company-name','ideal-client','worker-detail','worker-sidebar','rubric-version','rubric-threshold','modal-title','form-error','work-date-filter'])$(id).textContent='';
  $('search').value='';$('board-source-filter').value='ALL';$('review-dupes-btn').hidden=true;$('qual-search').value='';$('qual-source-filter').value='ALL';$('qual-filter').value='ALL';$('work-search').value='';$('work-filter').value='ALL';$('email-search').value='';$('email-state-filter').value='ALL';$('activity-search').value='';$('sales-source-filter').value='ALL';$('sales-stage-filter').value='ALL';$('password-banner').hidden=true;$('email-campaign-filter').replaceChildren(new Option('All campaigns','ALL'));$('office').hidden=true;$('login').hidden=false;$('login-form').reset()
 }
-async function refresh(){try{const first=!state;state=await api('office');if(first){const h=location.hash.replace(/^#\/?/,'');if(['command','overview','research','board','qualification','workstation','email','sales','team','activity'].includes(h))view=h;else if(state.user.role==='CEO')view='command'}$('office').hidden=false;$('login').hidden=true;render()}catch(e){if(e.status===401)signIn();else $('notice').textContent=e.message}}
+async function refresh(){try{const first=!state;state=await api('office');if(first){const h=location.hash.replace(/^#\/?/,'');if(VALID_VIEWS.includes(h))view=h;else view=roleHome(state.user.role)}$('office').hidden=false;$('login').hidden=true;render()}catch(e){if(e.status===401)signIn();else $('notice').textContent=e.message}}
+window.addEventListener('hashchange',()=>{if(!state)return;const h=location.hash.replace(/^#\/?/,'');if(VALID_VIEWS.includes(h)&&h!==view)setView(h)});
 $('login-form').addEventListener('submit',async e=>{e.preventDefault();$('login-error').textContent='';try{await api('login',Object.fromEntries(new FormData(e.target)));e.target.reset();await refresh()}catch(err){$('login-error').textContent=err.message}});
 $('logout').onclick=async()=>{try{await api('logout',{});signIn()}catch(e){$('notice').textContent=e.message}};
 function setView(v){if(v==='command'&&state?.user.role!=='CEO')v='overview';view=v;if(location.hash!=='#/'+v)history.replaceState(null,'','#/'+v);for(const id of ['command','overview','research','board','qualification','workstation','email','sales','team','activity'])$(id).hidden=id!==v;const titles={command:'CEO Command Centre',overview:'Overview',research:'AI Research Department',board:'Lead intelligence',qualification:'Qualification centre',workstation:'Daily workstation',email:'Email intelligence',sales:'Sales closing',team:'Workforce',activity:'Activity log'};$('title').textContent=titles[v];document.querySelectorAll('nav button').forEach(b=>{const active=b.dataset.view===v;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});window.scrollTo(0,0);if(v==='command')loadCommand();else commandRequest++}
@@ -22,18 +29,27 @@ function render(){const {user,leads,team,activity}=state;const hr=user.role==='H
  if(view==='command'&&user.role!=='CEO'||hr&&['board','activity','qualification'].includes(view)||!canTeam&&view==='team'||!state.research&&view==='research'||!state.workstation&&view==='workstation'||!state.email&&view==='email'||!state.sales&&view==='sales')view='overview';
  $('who').textContent=user.name.toUpperCase().endsWith(' · '+user.role)?user.name:user.name+' · '+roles[user.role];$('welcome').textContent='Welcome, '+user.name.split(' · ')[0];
  $('password-banner').hidden=!user.must_change_password;
- const metrics=hr?[['Team members',team.length],['Active members',team.filter(x=>x.active).length]]:[['Organisations',leads.length],['Research queued',leads.filter(x=>x.permission!=='BLOCKED'&&state.reports?.[x.id]?.state==='QUEUED').length],['Assigned',leads.filter(x=>x.member_id).length],['Ready for handover',leads.filter(x=>state.qualification?.items[x.id]?.status==='READY_FOR_HANDOVER').length],['Sales handovers',leads.filter(x=>x.stage==='HANDOVER').length]];
+ const realCount=leads.filter(l=>!syntheticSource(l.source)).length,sampleCount=leads.length-realCount;
+ const metrics=hr?[['Team members',team.length],['Active members',team.filter(x=>x.active).length]]:[['Real organisations',realCount],['Sample leads',sampleCount],['Assigned',leads.filter(x=>x.member_id).length],['Ready for handover',leads.filter(x=>state.qualification?.items[x.id]?.status==='READY_FOR_HANDOVER').length]];
  $('metrics').replaceChildren(...metrics.map(([name,n])=>{const c=el('div',undefined,'metric');c.append(el('small',name),el('strong',n));return c}));
+ const quickCards=[];
+ if(managers.includes(user.role))quickCards.push(['✨ Find leads with AI','Type a plain-English request like "10 hospitals in Vijayawada".','research']);
+ if(!hr)quickCards.push(['📋 Lead pipeline','Review, filter, import CSV, or check duplicate names.','board']);
+ if(state.workstation)quickCards.push(['✅ Daily tasks','Manage assignments, due times, and updates.','workstation']);
+ if(state.sales)quickCards.push(['📈 Sales closing','Track approved quotes and won deals.','sales']);
+ if(hr||managers.includes(user.role))quickCards.push(['👥 Team & roles','Manage accounts, access, and security.','team']);
+ $('overview-quick').replaceChildren(...quickCards.slice(0,4).map(([t,d,target])=>{const b=el('button',undefined,'quick-card');b.type='button';b.append(el('strong',t),el('small',d));b.onclick=()=>setView(target);return b}));
  events($('recent'),activity.slice(0,6));renderActivity();renderBoard();renderTeam();renderResearch();renderQualification();renderWorkstation();renderEmail();renderSales();setView(view);
+ if(user.must_change_password&&!forcePwLock){forcePwLock=true;$('change-password').click()}
 }
 function renderActivity(){if(!state)return;const term=($('activity-search').value||'').trim().toLowerCase();const items=!term?state.activity:state.activity.filter(a=>a.event.toLowerCase().includes(term)||a.detail.toLowerCase().includes(term)||a.actor.toLowerCase().includes(term));events($('history'),items,term?'No matching activity records.':'No activity recorded yet.')}
 $('activity-search').oninput=renderActivity;
 function events(root,items,emptyMsg='No activity recorded yet.'){root.replaceChildren();if(!items.length)root.append(el('p',emptyMsg,'empty'));for(const a of items){const d=el('div',undefined,'event');d.append(el('strong',a.event.replaceAll('_',' ')),el('p',a.detail),el('small',a.actor+' · '+istStamp(a.created)));root.append(d)}}
 $('search').oninput=renderBoard;$('board-source-filter').onchange=renderBoard;
-function renderBoard(){if(!state)return;const {user,leads}=state;$('review-dupes-btn').hidden=!managers.includes(user.role);$('columns').replaceChildren();const term=$('search').value.toLowerCase(),src=$('board-source-filter').value;for(const [stage,label] of [['RESEARCH','Research'],['REVIEW','Human review'],['HANDOVER','Handover']]){const items=leads.filter(l=>l.stage===stage&&l.name.toLowerCase().includes(term)&&(src==='ALL'||l.source.includes(src)));const col=el('div',undefined,'column');const head=el('h3',label);head.append(el('span',items.length,'count'));col.append(head);if(!items.length)col.append(el('p','No organisations here.','empty'));for(const l of items){const qitem=state.qualification.items[l.id];const c=el('article',undefined,'card');const tags=el('div',undefined,'service-tags');tags.append(el('span',qualLabel(qitem?.status),qualClass(qitem?.status)));if(qitem?.dnc_name_match)tags.append(el('span','Possible DNC match','tag warn'));c.append(tags,el('h3',l.name),el('p','Source: '+l.source+' · '+(state.reports?.[l.id]?.state||'No evidence queued')),el('p',qitem?.handover?'Sales: '+qitem.handover.sales_name:l.assigned_to?'Assigned to '+l.assigned_to+' · Due '+l.due:'Unassigned'));if(l.reason)c.append(el('p',l.reason));if(state.reports?.[l.id]){const b=el('button','View research dossier');b.className='dossier-button';b.onclick=()=>dossier(l);c.append(b)}if(l.permission!=='BLOCKED'&&l.stage!=='HANDOVER'&&managers.includes(user.role)){const b=el('button','Assign executive');b.onclick=()=>assignment(l);c.append(b)}if(l.permission!=='BLOCKED'&&l.stage!=='HANDOVER'&&(managers.includes(user.role)||user.role==='EXECUTIVE')){const b=el('button','Add research note');b.onclick=()=>review(l);c.append(b)}const q=el('button','Qualification dossier');q.onclick=()=>qualificationDossier(l);c.append(q);col.append(c)}$('columns').append(col)}}
+function renderBoard(){if(!state)return;const {user,leads}=state;$('review-dupes-btn').hidden=!managers.includes(user.role);$('columns').replaceChildren();const term=$('search').value.toLowerCase(),src=$('board-source-filter').value;for(const [stage,label] of [['RESEARCH','Research'],['REVIEW','Human review'],['HANDOVER','Handover']]){const items=leads.filter(l=>l.stage===stage&&l.name.toLowerCase().includes(term)&&(src==='ALL'||l.source.includes(src)));const col=el('div',undefined,'column');const head=el('h3',label);head.append(el('span',items.length,'count'));col.append(head);if(!items.length)col.append(el('p','No organisations here.','empty'));for(const l of items){const qitem=state.qualification.items[l.id];const c=el('article',undefined,'card');const tags=el('div',undefined,'service-tags');tags.append(el('span',qualLabel(qitem?.status),qualClass(qitem?.status)));if(qitem?.dnc_name_match)tags.append(el('span','Possible DNC match','tag blocked'));c.append(tags,el('h3',l.name),el('p',l.source+' · '+(state.reports?.[l.id]?.state||'Ready')),el('p',qitem?.handover?'Sales: '+qitem.handover.sales_name:l.assigned_to?'Assigned: '+l.assigned_to+' · '+l.due:'Unassigned'));if(l.reason)c.append(el('p',l.reason));const acts=el('div',undefined,'card-actions');if(state.reports?.[l.id])acts.append(button('Dossier',()=>dossier(l),'dossier-button'));if(l.permission!=='BLOCKED'&&l.stage!=='HANDOVER'&&managers.includes(user.role))acts.append(button('Assign',()=>assignment(l)));if(l.permission!=='BLOCKED'&&l.stage!=='HANDOVER'&&(managers.includes(user.role)||user.role==='EXECUTIVE'))acts.append(button('Add note',()=>review(l)));acts.append(button('Qualify',()=>qualificationDossier(l),state.reports?.[l.id]?'':'span-2'));c.append(acts);col.append(c)}$('columns').append(col)}}
 function renderTeam(){const {user,team}=state;$('members').replaceChildren();$('add-member').hidden=!['CEO','HR'].includes(user.role);$('workspace-policy-btn').hidden=user.role!=='CEO';for(const m of team){const c=el('article',undefined,'person');c.append(el('div',m.name.slice(0,2).toUpperCase(),'avatar'),el('h3',m.name),el('p',roles[m.role]+' · '+m.username),el('span',(m.active?'Active':'Inactive')+(m.active_sessions?' · '+m.active_sessions+' session(s)':''),'tag'));if(m.must_change_password)c.append(el('small','Password change required','muted'));if(['CEO','HR'].includes(user.role)&&m.role!=='CEO'&&!(user.role==='HR'&&m.role==='HR')){const b=el('button',m.active?'Deactivate':'Reactivate');b.onclick=()=>{const impact=m.active?['Impact: revokes '+m.active_sessions+' active session(s), removes '+state.leads.filter(l=>l.member_id===m.id).length+' active lead assignment(s), cancels incomplete tasks/drafts, and returns unclosed sales handovers.']:['Restores login access. Assignments must be reassigned manually.'];openForm(b.textContent+' '+m.name,[el('p',impact[0])],async()=>api('member-active',{member:m.id,active:!m.active}))};c.append(b)}if(user.role==='CEO'&&m.role!=='CEO'){const reset=button('Reset password',()=>openForm('Reset password · '+m.name,[el('p','All active sessions for this member will be revoked and they will be flagged to change password.'),field('new_password','Temporary password (12–128 chars)','password')],d=>api('reset-password',{member:m.id,new_password:d.new_password})));const revoke=button('Revoke sessions',()=>openForm('Revoke sessions · '+m.name,[el('p','Immediately signs out '+m.name+' from all browsers.')],()=>api('session-revoke',{member:m.id})));c.append(reset,revoke)}$('members').append(c)}}
 $('workspace-policy-btn').onclick=()=>{const wp=state.workspace_policy||{require_two_person:false,idle_timeout:7200};const two=field('require_two_person','Two-person approval on ORG records','select',[['no','Off — single operator allowed'],['yes','On — preparer cannot self-approve']]);two.querySelector('select').value=wp.require_two_person?'yes':'no';const idle=field('idle_timeout','Idle session timeout (seconds, 300–28800)','number');const n=idle.querySelector('input');n.min=300;n.max=28800;n.value=wp.idle_timeout;openForm('Workspace security policy',[two,idle],d=>api('workspace-policy',{require_two_person:d.require_two_person==='yes',idle_timeout:Number(d.idle_timeout)}))};
-$('change-password').onclick=()=>openForm('Change your password',[el('p','Other browser sessions for your account will be revoked when you save a new password.'),field('current_password','Current password','password'),field('new_password','New password (12–128 chars)','password'),button('Sign out other devices now',async()=>{try{await api('session-revoke',{});showNotice('Other browser sessions signed out.');$('modal').close();await refresh()}catch(e){$('form-error').textContent=e.message}})],d=>api('change-password',d));
+$('change-password').onclick=()=>{const items=[el('p',state?.user.must_change_password?'Your administrator assigned a temporary password. Please set your own password (12–128 characters) to continue.':'Other browser sessions for your account will be revoked when you save a new password.'),field('current_password','Current password','password'),field('new_password','New password (12–128 chars)','password')];if(!forcePwLock)items.push(button('Sign out other devices now',async()=>{try{await api('session-revoke',{});showNotice('Other browser sessions signed out.');$('modal').close();await refresh()}catch(e){$('form-error').textContent=e.message}}));else items.push(button('Sign out instead',async()=>{try{await api('logout',{});signIn()}catch(e){$('form-error').textContent=e.message}}));openForm('Change your password',items,d=>api('change-password',d))};
 $('banner-change-pw').onclick=()=>$('change-password').click();
 $('manual-lead-btn').onclick=()=>openForm('Add organisation record',[el('p','Enter an organisation name and public provenance URL (or fictional marker). Do not enter personal emails or phone numbers.'),field('name','Organisation name'),field('synthetic','Data source','select',[['yes','Fictional simulation'],['no','Organisation record']]),field('source_ref','Source URL or fictional reference'),field('evidence','Observed public facts (redacted)','textarea')],d=>api('manual-lead',{name:d.name,synthetic:d.synthetic==='yes',source_ref:d.source_ref,evidence:d.evidence}));
 function showCsvPreview(r,draft){
@@ -119,12 +135,14 @@ async function openDuplicates(){
 }
 $('review-dupes-btn').onclick=openDuplicates;
 function field(name,label,type='text',options){const l=el('label',label);let input;if(options){input=el('select');for(const [value,text] of options){const o=el('option',text);o.value=value;input.append(o)}}else if(type==='textarea')input=el('textarea');else{input=el('input');input.type=type}input.name=name;input.required=true;if(name==='password'){input.minLength=12;input.maxLength=128;input.autocomplete='new-password'}if(name==='due'&&type==='date'){input.min=state?.workstation?.today||new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}l.append(input);return l}
-function openForm(title,fields,action,backFn=null){if(!$('modal').open)lastFocus=document.activeElement;modalBackFn=backFn;$('modal-back').hidden=!backFn;$('save-action').hidden=false;$('modal-title').textContent=title;$('fields').replaceChildren(...fields);$('form-error').textContent='';submitAction=action;if(!$('modal').open)$('modal').showModal()}
-$('modal-back').onclick=()=>{if(modalBackFn){const fn=modalBackFn;modalBackFn=null;$('modal-back').hidden=true;fn()}};
-$('close-modal').onclick=()=>{modalBackFn=null;$('modal-back').hidden=true;$('modal').close()};
-$('modal').addEventListener('close',()=>{if(lastFocus?.focus)try{lastFocus.focus()}catch{}lastFocus=null});
+function openForm(title,fields,action,backFn=null){if(!$('modal').open)lastFocus=document.activeElement;modalBackFn=backFn;formDirty=false;$('modal-back').hidden=!backFn;$('save-action').hidden=false;$('modal-title').textContent=title;$('fields').replaceChildren(...fields);$('form-error').textContent='';submitAction=action;if(!$('modal').open)$('modal').showModal()}
+$('action-form').addEventListener('input',()=>{if(submitAction)formDirty=true});
+$('modal-back').onclick=()=>{if(formDirty&&!confirm('Discard unsaved changes?'))return;formDirty=false;if(modalBackFn){const fn=modalBackFn;modalBackFn=null;$('modal-back').hidden=true;fn()}};
+$('close-modal').onclick=()=>{if(state?.user.must_change_password&&forcePwLock){$('form-error').textContent='Please set a new password before continuing.';return}if(formDirty&&!confirm('Discard unsaved changes?'))return;formDirty=false;modalBackFn=null;$('modal-back').hidden=true;$('modal').close()};
+$('modal').addEventListener('cancel',e=>{if(state?.user.must_change_password&&forcePwLock){e.preventDefault();$('form-error').textContent='Please set a new password before continuing.';return}if(formDirty&&!confirm('Discard unsaved changes?'))e.preventDefault()});
+$('modal').addEventListener('close',()=>{formDirty=false;if(lastFocus?.focus)try{lastFocus.focus()}catch{}lastFocus=null});
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!$('modal').open&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName||'')){const map={board:'search',qualification:'qual-search',email:'email-search',workstation:'work-search',activity:'activity-search'};const target=map[view]&&$(map[view]);if(target){e.preventDefault();target.focus()}}});
-$('action-form').onsubmit=async e=>{e.preventDefault();if(!submitAction)return;$('save-action').disabled=true;const before=$('notice').textContent;try{const out=await submitAction(Object.fromEntries(new FormData(e.target)));if(out?.__keepModal)return;$('modal').close();if($('notice').textContent===before)showNotice('Saved successfully.');await refresh()}catch(err){$('form-error').textContent=err.message}finally{$('save-action').disabled=false}};
+$('action-form').onsubmit=async e=>{e.preventDefault();if(!submitAction)return;$('save-action').disabled=true;const before=$('notice').textContent;try{const out=await submitAction(Object.fromEntries(new FormData(e.target)));formDirty=false;if(out?.__keepModal)return;if(state?.user.must_change_password&&$('modal-title').textContent==='Change your password')forcePwLock=false;$('modal').close();if($('notice').textContent===before)showNotice('Saved successfully.');await refresh()}catch(err){$('form-error').textContent=err.message}finally{$('save-action').disabled=false}};
 $('add-member').onclick=()=>openForm('Add team member',[field('name','Full name'),field('username','Username'),field('role','Role','select',Object.entries(roles).filter(([r])=>r!=='CEO'&&(state.user.role==='CEO'||r!=='HR'))),field('password','Initial password','password')],data=>api('members',data));
 function assignment(l){const options=state.team.filter(x=>x.role==='EXECUTIVE'&&x.active).map(x=>[x.id,x.name]);if(!options.length){$('notice').textContent='Add an active marketing executive before assigning leads.';return}openForm('Assign '+l.name,[field('member','Marketing executive','select',options),field('due','Due date','date'),field('reason','Assignment reason','textarea')],d=>api('assign',{...d,lead:l.id}))}
 function review(l){openForm('Research · '+l.name,[field('stage','Stage','select',[['RESEARCH','Research'],['REVIEW','Human review']]),field('note','Evidence or research note','textarea')],d=>api('review',{...d,lead:l.id}))}
@@ -137,26 +155,49 @@ function renderResearch(){
  $('edit-profile').hidden=!['CEO','HEAD'].includes(state.user.role);
  $('new-campaign').disabled=!p;
  const w=r.worker, now=state.as_of??Math.floor(Date.now()/1000), age=w?now-w.updated:null;
- const status=!w?'NO_HEARTBEAT':age<0?'CLOCK_SKEW':w.state==='STOPPED'?'STOPPED':age>180?'STALE':w.state==='PAUSED_OUTSIDE_HOURS'?'PAUSED':'RECENT_HEARTBEAT';
- const recent=status==='RECENT_HEARTBEAT'||status==='PAUSED';
- const label=status==='RECENT_HEARTBEAT'?w.state.replaceAll('_',' '):status==='PAUSED'?'Paused outside hours':status==='CLOCK_SKEW'?'Clock skew':status==='STALE'?'Stale (>180s)':'Offline';
+ const status=!w?'NO_HEARTBEAT':age<0?'CLOCK_SKEW':w.state==='STOPPED'?'STOPPED':age>180?'STALE':'RECENT_HEARTBEAT';
+ const label=status==='RECENT_HEARTBEAT'?w.state.replaceAll('_',' '):status==='CLOCK_SKEW'?'Clock skew':status==='STALE'?'Idle / waiting (>3m)':'Offline';
  $('worker-status').textContent=label;
- $('worker-status').className=status==='RECENT_HEARTBEAT'?'tag':'tag warn';
- $('worker-detail').textContent=w?w.mode+' · Last heartbeat '+istStamp(w.updated):'Start the worker on the office PC.';
+ $('worker-status').className=status==='RECENT_HEARTBEAT'?'tag ready':'tag warn';
+ $('worker-detail').textContent=w?w.mode+' · 24/7 mode · Last heartbeat '+istStamp(w.updated):'Start the worker anytime (runs 24/7).';
  $('worker-sidebar').textContent=status==='RECENT_HEARTBEAT'?'Worker '+w.state.toLowerCase().replaceAll('_',' '):'Worker '+label.toLowerCase();
  $('campaigns').replaceChildren();
- if(!r.campaigns.length)$('campaigns').append(el('p','No campaigns yet. Create a synthetic campaign to try the workflow.','empty'));
+ if(!r.campaigns.length)$('campaigns').append(el('p','No campaigns yet. Type a plain-English request above to discover your first batch!','empty'));
  for(const c of r.campaigns){
   const box=el('article',undefined,'panel campaign-card');const head=el('div',undefined,'section-head');
-  head.append(el('span',c.source==='DEMO'?'Synthetic':c.source==='OVERPASS'?'OpenStreetMap':'Wikidata pilot','tag'),el('span',c.state,c.state==='ERROR'?'tag warn':'tag'));
-  const stats=el('div',undefined,'campaign-stats');for(const [value,name] of [[c.found,'Discovered'],[c.added,'New leads'],[c.analysed,'Jobs finished']]){const item=el('div');item.append(el('strong',value),el('small',name));stats.append(item)}
-  box.append(head,el('h3',c.title),el('p',(r.sectors.find(x=>x.id===c.sector)?.name||c.sector)+' · '+c.region+(c.city?' ('+c.city+')':'')+' · '+c.limit_count+' max'),stats,el('p',c.message||'Waiting for the matching worker mode.'),el('small',istStamp(c.created)));
-  if(c.state==='ERROR'&&managers.includes(state.user.role)){
-   box.append(button('Retry campaign',async()=>{try{await api('campaign-retry',{campaign:c.id});showNotice('Campaign re-queued for the office worker.');await refresh()}catch(err){showNotice(err.message,true)}}));
+  head.append(el('span',c.source==='DEMO'?'Sample':c.source==='OVERPASS'?'OpenStreetMap':'Wikidata','tag'),el('span',c.state,c.state==='ERROR'?'tag warn':c.state==='DONE'?'tag ready':'tag'));
+  const stats=el('div',undefined,'campaign-stats');for(const [value,name] of [[c.found,'Discovered'],[c.added,'New leads'],[c.analysed,'Jobs done']]){const item=el('div');item.append(el('strong',value),el('small',name));stats.append(item)}
+  box.append(head,el('h3',c.title),el('p',(r.sectors.find(x=>x.id===c.sector)?.name||c.sector)+' · '+c.region+(c.city?' ('+c.city+')':'')+' · max '+c.limit_count),stats,el('p',c.message||'Queued for 24/7 AI worker.'),el('small',istStamp(c.created)));
+  if((c.state==='ERROR'||c.state==='QUEUED')&&managers.includes(state.user.role)){
+   const acts=el('div',undefined,'dossier-actions');
+   if(c.state==='ERROR')acts.append(button('Retry campaign',async()=>{try{await api('campaign-retry',{campaign:c.id});showNotice('Campaign re-queued for the 24/7 worker.');await refresh()}catch(err){showNotice(err.message,true)}},'primary'));
+   if(c.added===0)acts.append(button('Delete',async()=>{if(!confirm('Delete campaign "'+c.title+'"?'))return;try{await api('campaign-delete',{campaign:c.id});showNotice('Campaign deleted.');await refresh()}catch(err){showNotice(err.message,true)}},'card-danger'));
+   box.append(acts);
   }
   $('campaigns').append(box)
  }
 }
+async function runSmartPreview(queryText){
+ const box=$('smart-preview');box.hidden=false;box.replaceChildren(el('p','Understanding your request…'));
+ try{
+  const res=await api('smart-discover',{query:queryText,confirm:false});
+  const p=res.parsed;
+  const tags=el('div',undefined,'smart-preview-tags');
+  tags.append(el('span',p.sector_label,'tag ready'),el('span',p.city?p.city+', '+p.region:p.region,'tag'),el('span','Up to '+plural(p.limit_count,'lead'),'tag'),el('span',p.source==='DEMO'?'Sample demo':p.source==='OVERPASS'?'OpenStreetMap (fast bbox)':'Wikidata','tag cross-source'));
+  const acts=el('div',undefined,'smart-preview-actions');
+  acts.append(button('Start finding leads',async()=>{
+   try{
+    await api('smart-discover',{query:queryText,confirm:true,approve_public_source:true});
+    box.hidden=true;$('smart-input').value='';
+    showNotice('Campaign queued: '+p.title+'. Your 24/7 AI worker will process it shortly!');
+    await refresh();
+   }catch(err){showNotice(err.message,true)}
+  },'primary'),button('Clear',()=>{box.hidden=true;box.replaceChildren()}));
+  box.replaceChildren(el('strong','Ready to launch — review & click once:'),tags,acts);
+ }catch(err){box.replaceChildren(el('p',err.message,'error'))}
+}
+$('smart-form').addEventListener('submit',e=>{e.preventDefault();runSmartPreview($('smart-input').value.trim())});
+document.querySelectorAll('.chip-btn').forEach(b=>b.onclick=()=>{$('smart-input').value=b.dataset.q;runSmartPreview(b.dataset.q)});
 $('refresh-research').onclick=refresh;
 $('edit-profile').onclick=()=>{
  const p=state.research.profile,fields=[field('company','Company name'),field('services','Services (one per line)','textarea'),field('ideal_client','Ideal customer profile','textarea')];
@@ -238,7 +279,7 @@ function renderQualCards(){
  $('qual-cards').replaceChildren();
  for(const {lead:l,item:i} of items){
    const c=el('article',undefined,'panel qual-card');const tags=el('div',undefined,'service-tags');tags.append(el('span',qualLabel(i.status),qualClass(i.status)));if(i.synthetic)tags.append(el('span','Fictional','tag'));
-   c.append(tags,el('h3',l.name),scoreView(i),el('p',i.evidence.length+' evidence records · '+(i.handover?'Sales: '+i.handover.sales_name:'Research / review')),button('Open qualification dossier',()=>qualificationDossier(l),'dossier-button'));$('qual-cards').append(c)
+   c.append(tags,el('h3',l.name),scoreView(i),el('p',plural(i.evidence.length,'evidence record')+' · '+(i.handover?'Sales: '+i.handover.sales_name:'Research / review')),button('Open qualification dossier',()=>qualificationDossier(l),'dossier-button'));$('qual-cards').append(c)
  }
  if(!items.length)$('qual-cards').append(el('p','No matching opportunities.','empty'));
 }
@@ -284,13 +325,28 @@ function qualificationDossier(l,backFn=null){
 }
 function addEvidence(l,block,backFn=null){
  const q=state.qualification,i=q.items[l.id],options=Object.entries(q.signals).filter(([k])=>block?k==='OPT_OUT':k!=='OPT_OUT');
- const origins=i.synthetic?[['SYNTHETIC','Fictional scenario']]:[['PUBLIC_WEBSITE','Public company website'],['PUBLIC_DIRECTORY','Public directory'],['PROSPECT_COMMUNICATION','Direct prospect communication'],['RESEARCH_NOTE','Researcher observation']];
- if(!i.synthetic&&block)origins.splice(0,origins.length,['PROSPECT_COMMUNICATION','Direct prospect communication'],['RESEARCH_NOTE','Reported restriction']);
+ const directSet=new Set(q.direct_signals||['NEED','ENGAGEMENT','AUTHORITY','BUDGET','TIMELINE','PERMISSION']);
+ const allOrigins=i.synthetic?[['SYNTHETIC','Sample scenario']]:(block?[['PROSPECT_COMMUNICATION','Direct prospect communication'],['RESEARCH_NOTE','Reported restriction']]:[['PUBLIC_WEBSITE','Public company website'],['PUBLIC_DIRECTORY','Public directory'],['PROSPECT_COMMUNICATION','Direct prospect communication'],['RESEARCH_NOTE','Researcher observation']]);
+ const sigField=field('signal','Evidence type','select',options);
+ const orgField=field('origin','Source type','select',allOrigins);
  const srcField=field('source_ref','Source URL or redacted reference'),excField=field('excerpt','Evidence excerpt or observation','textarea');
- const fields=[el('p',block?'This will block contact, remove the assignment and cancel any active handover. There is no unblock action in this pilot.':'Record a redacted source excerpt or observation. Do not enter personal emails, phone numbers or private customer data. Direct buying signals require direct prospect communication.'),
- field('signal','Evidence type','select',options),field('origin','Source type','select',origins),srcField,excField,field('attested','Evidence declaration','select',[['no','Not yet checked'],['yes','I checked the source and used redacted facts']])];
- if(!i.synthetic&&!block){fields.splice(4,0,button('Fetch public page summary (robots.txt + redacted)',async()=>{const u=srcField.querySelector('input').value.trim();if(!u){$('form-error').textContent='Enter a public website URL first.';return}$('form-error').textContent='';try{const res=await api('fetch-page-summary',{url:u});excField.querySelector('textarea').value=res.excerpt;showNotice('Fetched redacted public snippet — review carefully before attesting.')}catch(err){$('form-error').textContent=err.message}}))}
- openForm(block?'Record do-not-contact':'Add evidence',fields,d=>{if(d.attested!=='yes')throw Error('Evidence declaration is required.');return api('evidence',{...d,lead:l.id,attested:true})},backFn)
+ const fetchBtn=(!i.synthetic&&!block)?button('Fetch public page summary (robots.txt + redacted)',async()=>{const u=srcField.querySelector('input').value.trim();if(!u){$('form-error').textContent='Enter a public website URL first.';return}$('form-error').textContent='';try{const res=await api('fetch-page-summary',{url:u});excField.querySelector('textarea').value=res.excerpt;showNotice('Fetched redacted public snippet — review carefully before checking attestation.')}catch(err){$('form-error').textContent=err.message}}):null;
+ const syncOrigins=()=>{
+  const sig=sigField.querySelector('select').value;
+  const valid=i.synthetic?allOrigins:(block?allOrigins:(directSet.has(sig)?allOrigins.filter(([k])=>k==='PROSPECT_COMMUNICATION'):allOrigins));
+  const sel=orgField.querySelector('select'),prev=sel.value;
+  sel.replaceChildren(...valid.map(([v,t])=>new Option(t,v)));
+  if(valid.some(([v])=>v===prev))sel.value=prev;
+  if(fetchBtn)fetchBtn.hidden=directSet.has(sig);
+ };
+ sigField.querySelector('select').onchange=syncOrigins;syncOrigins();
+ const fields=[];
+ if(l.permission==='APPROVED'&&!block)fields.push(el('p','Warning: adding new evidence resets current contact permission until a manager re-reviews the dossier.','tag warn'));
+ fields.push(el('p',block?'This permanently blocks contact, removes the assignment and cancels any active handover.':'Record a redacted source excerpt. Direct buying signals automatically limit source type to direct prospect communication.'));
+ fields.push(sigField,orgField,srcField);
+ if(fetchBtn)fields.push(fetchBtn);
+ fields.push(excField,checkRow('attested','I checked this source and removed personal contact data.'));
+ openForm(block?'Record do-not-contact':'Add evidence',fields,d=>{if(d.attested!=='yes')throw Error('Please check the confirmation box first.');return api('evidence',{...d,lead:l.id,attested:true})},backFn)
 }
 function qualify(l,backFn=null){
  const q=state.qualification,i=q.items[l.id],refs=i.review?.references||{};
@@ -324,7 +380,7 @@ function renderWorkstation(){
  for(const [name,n] of counts){const c=el('div',undefined,'metric');c.append(el('small',name),el('strong',n));$('work-metrics').append(c)}
  for(const d of w.calendar){
   const b=button('',()=>{workDate=d.date;renderWorkstation()});b.className='calendar-day'+(workDate===d.date?' selected':'');
-  b.append(el('small',d.date===w.today?'Today':d.date.slice(5)),el('strong',d.tasks+' tasks'),el('small',d.assignments+' assignments'));b.setAttribute('aria-pressed',String(workDate===d.date));$('work-calendar').append(b)
+  b.append(el('small',d.date===w.today?'Today':d.date.slice(5)),el('strong',plural(d.tasks,'task')),el('small',plural(d.assignments,'assignment')));b.setAttribute('aria-pressed',String(workDate===d.date));$('work-calendar').append(b)
  }
  for(const a of w.assignments){
   const c=el('article',undefined,'panel qual-card');c.append(el('span',a.source,'tag'),el('h3',a.name),el('p',a.assignee+' · Due '+a.due),el('p',a.reason),el('p',a.permission==='APPROVED'?'Reviewed contact permission · manual only':'Research only · contact permission not established','muted'));
@@ -403,7 +459,7 @@ function renderEmail(){
  }
  for(const c of e.campaigns){
   const box=el('article',undefined,'panel campaign-card');box.append(el('span',e.templates[c.template],'tag'),el('h3',c.title),el('p',c.service+' · '+c.company));
-  const stats=el('div',undefined,'work-stat-grid');for(const [label,n] of [['Drafts',c.draft_count],['AI pending',c.queued],['Awaiting review',c.review],['Approved',c.approved],['Replies',c.replies]]){const d=el('div');d.append(el('strong',n),el('small',label));stats.append(d)}box.append(stats,button('View drafts',()=>{$('email-campaign-filter').value=c.id;renderEmailDrafts()}));$('email-campaigns').append(box)
+  const stats=el('div',undefined,'work-stat-grid');for(const [label,n] of [['Drafts',c.draft_count],['AI pending',c.queued],['In review',c.review],['Approved',c.approved],['Replies',c.replies]]){const d=el('div');d.append(el('strong',n),el('small',label));stats.append(d)}box.append(stats,button('View drafts',()=>{$('email-campaign-filter').value=c.id;renderEmailDrafts()}));$('email-campaigns').append(box)
  }
  workEmpty($('email-campaigns'),e.campaigns,manager?'Create a campaign using one of your service profiles.':'No email campaigns have been created by your manager.');
  for(const [key,label] of Object.entries(e.reply_labels)){const item=el('div');item.append(el('strong',ds.reduce((n,d)=>n+d.replies.filter(r=>r.classification===key).length,0)),el('small',label));$('email-reply-stats').append(item)}
@@ -416,7 +472,7 @@ function renderEmailDrafts(){
  for(const d of ds){
   const box=el('article',undefined,'panel qual-card email-card');const tags=el('div',undefined,'service-tags');
   tags.append(el('span',emailStates[d.state],d.state==='APPROVED'&&d.permission_current?'tag ready':['CANCELLED','ERROR'].includes(d.state)?'tag warn':'tag'),el('span',d.mode==='QWEN'?'Local Qwen':'Template','tag'));
-  box.append(tags,el('h3',d.lead_name),el('small',d.source+' · '+d.assignee_name),el('p',d.campaign_title+' · '+d.service),el('strong',d.subject||'Draft not prepared'),el('p',d.body?d.body.slice(0,160)+(d.body.length>160?'…':''):d.last_note,'email-preview'),el('small',d.permission_current?'Reviewed permission recorded':'Contact permission not currently approved'),el('small',d.replies.length+' recorded replies'+(d.followup_task?' · Follow-up task '+humanLabel(d.followup_state):'')),button('Open draft',()=>emailDetail(d),'dossier-button'));root.append(box)
+  box.append(tags,el('h3',d.lead_name),el('small',d.source+' · '+d.assignee_name),el('p',d.campaign_title+' · '+d.service),el('strong',d.subject||'Draft not prepared'),el('p',d.body?d.body.slice(0,160)+(d.body.length>160?'…':''):d.last_note,'email-preview'),el('small',d.permission_current?'Reviewed permission recorded':'Contact permission not currently approved'),el('small',plural(d.replies.length,'recorded reply','recorded replies')+(d.followup_task?' · Follow-up task '+humanLabel(d.followup_state):'')),button('Open draft',()=>emailDetail(d),'dossier-button'));root.append(box)
  }
  workEmpty(root,ds,'No drafts match this view.')
 }
@@ -528,7 +584,7 @@ function renderSalesBoard(){
    if(d.stage==='WON')c.append(el('strong',rupees(d.closed_amount_minor)));
    else if(p)c.append(el('strong',rupees(p.amount_minor)),el('small','Quote v'+p.version+' · '+quoteLabels[p.state]));
    else c.append(el('p','No active quote'));
-   c.append(el('small',d.requirements.filter(r=>r.active).length+' requirements / questions'),button('Open deal',()=>salesDetail(d),'dossier-button'));col.append(c)
+   c.append(el('small',plural(d.requirements.filter(r=>r.active).length,'active item')),button('Open deal',()=>salesDetail(d),'dossier-button'));col.append(c)
   }
   workEmpty(col,ds,'No deals.');root.append(col)
  }
@@ -540,7 +596,7 @@ function salesAccept(h,action){
  openForm(action==='ACCEPT'?'Accept qualified handover':'Return qualified handover',[el('p',h.lead_name+' · '+h.source),field('note',action==='ACCEPT'?'First internal discovery action':'Reason for return','textarea')],p=>api('handover-resolve',{...p,lead:h.lead_id,action}))
 }
 function salesAttestation(label='I checked the source and used redacted facts'){
- return field('attested','Declaration','select',[['no','Not confirmed'],['yes',label]])
+ return checkRow('attested',label)
 }
 function salesDetail(d){
  const s=state.sales,manager=managers.includes(state.user.role),owner=state.user.role==='SALES',pending=d.pending_close,active=d.actionable&&!pending,p=d.current_proposal;
@@ -586,7 +642,7 @@ function salesDetail(d){
  if(!d.close_requests.length)nodes.push(el('p','No closure requests.','empty'));
  for(const r of d.close_requests){const c=el('div',undefined,'sales-record');c.append(el('strong',r.outcome+' · '+humanLabel(r.state)),el('p',r.note),el('small',r.source_ref+' · '+r.actor_name+' · '+istStamp(r.created)),el('p',r.review_note));nodes.push(c)}
  nodes.push(el('h3','Deal timeline'));
- for(const ev of d.events){const c=el('div',undefined,'event');c.append(el('strong',humanLabel(ev.event)),el('p',ev.note),el('small',ev.actor_name+' · '+istStamp(ev.created)));if(ev.source_ref)c.append(el('small',ev.source_ref));nodes.push(c)}
+ for(const ev of d.events){const c=el('div',undefined,'event');c.append(el('strong',humanLabel(ev.event)),el('p',ev.note),el('small',ev.actor_name+' · '+istStamp(ev.created)));if(ev.source_ref&&!isHexId(ev.source_ref))c.append(el('small',ev.source_ref));nodes.push(c)}
  $('modal-title').textContent=d.lead_name+' · Deal workspace';$('fields').replaceChildren(...nodes);$('form-error').textContent='';$('save-action').hidden=true;if(!$('modal').open)$('modal').showModal()
 }
 function salesReq(d){
@@ -676,7 +732,7 @@ function renderCommand(d){
  funnel.append(el('p',d.funnel.discovered?Math.round(100*d.funnel.won/d.funnel.discovered)+'% of recorded leads have a won deal. Historical milestones are not current stages.':'No lead records in this source yet.','command-muted'));
  const trend=commandPanel('Activity over time',d.from+' – '+d.to+' IST · first milestones or recorded deal closures');
  const selector=el('select');selector.setAttribute('aria-label','Activity series');for(const [k,v] of [['discovered','Discovered'],['reviewed','First human review'],['accepted','First sales acceptance'],['won','Won deals'],['lost','Lost deals']])selector.append(new Option(v,k));
- const chart=el('div');const show=()=>{const k=selector.value,max=Math.max(1,...d.trend.map(t=>t[k]));chart.replaceChildren(window.LPMCharts.trendSvg(d.trend,k,max),commandBars(d.trend.map(t=>[t.from.slice(5)+(t.from===t.to?'':' to '+t.to.slice(5)),t[k]]),max));};selector.onchange=show;trend.append(selector,chart);show();
+ const chart=el('div');const show=()=>{const k=selector.value,max=Math.max(1,...d.trend.map(t=>t[k]));chart.replaceChildren(window.LPMCharts.trendSvg(d.trend,k,max),el('small',d.trend.reduce((a,b)=>a+b[k],0)+' total in selected period','command-muted'));};selector.onchange=show;trend.append(selector,chart);show();
  grid.append(funnel,trend);root.append(grid);
  const action=commandPanel('Management action queue','Current record-based exceptions and approvals. Counts may overlap.');
  const alerts=el('div',undefined,'command-alerts');
@@ -690,8 +746,8 @@ function renderCommand(d){
  dept('Marketing operations','workstation',[['Assigned leads',w.assigned],['Open tasks',w.open_tasks],['Overdue tasks',w.overdue_tasks],['Task approvals due',w.submitted],['Approved tasks',p.tasks_approved,'Period'],['Recorded interactions',p.interactions,'Period']], 'Human activity and supervision.');
  dept('Email intelligence','email',[['AI generated drafts',p.qwen_drafted,'Period'],['Queued',e.QUEUED||0],['Drafts',e.DRAFT||0],['Awaiting approval',e.SUBMITTED||0],['Content approved',e.APPROVED||0],['Delivery','Disabled']], 'Draft preparation only; no messages sent.');
  const pipeline=commandPanel('Sales closing','Current deal records, including historical closures.');pipeline.append(commandBars(['DISCOVERY','PROPOSAL','NEGOTIATION','WON','LOST','CANCELLED'].map(k=>[humanLabel(k),s.stages[k]||0]),Math.max(1,...Object.values(s.stages))),commandStats([['Won contract value',rupees(s.won_minor),'All-time · not cash'],['Pending close',s.pending_close]]),button('Open sales →',()=>commandLink(d,'sales')));departments.append(pipeline);
- const worker=commandPanel('Office compute','Workspace-wide local worker telemetry · 09:00–17:00 IST.');
- worker.append(el('span',humanLabel(h.status),'tag '+(h.status==='RECENT_HEARTBEAT'?'':'warn')),commandStats([['Mode',h.mode||'Unknown'],['Last reported state',h.state?humanLabel(h.state):'Unknown'],['Office schedule',h.office_hours?'Within hours':'Outside hours'],['Source match',h.source_compatible?'Yes':'No'],['Qwen mode match',h.qwen_compatible?'Yes':'No']]),el('p',h.updated===null?'No heartbeat recorded.': 'Last heartbeat: '+istStamp(h.updated)),el('small','Heartbeat older than 180 seconds is stale. This is not proof of GPU/model connectivity.'),button('Open research →',()=>commandLink(d,'research')));departments.append(worker);
+ const worker=commandPanel('AI worker telemetry','Workspace-wide local worker status · runs 24/7 whenever started.');
+ worker.append(el('span',humanLabel(h.status),'tag '+(h.status==='RECENT_HEARTBEAT'?'ready':'warn')),commandStats([['Mode',h.mode||'Unknown'],['Last state',h.state?humanLabel(h.state):'Unknown'],['Schedule','24/7 Always On'],['Source match',h.source_compatible?'Yes':'No'],['Qwen mode match',h.qwen_compatible?'Yes':'No']]),el('p',h.updated===null?'No heartbeat recorded.': 'Last heartbeat: '+istStamp(h.updated)),el('small','Heartbeat older than 180 seconds means the worker is idle or stopped. Start worker.py anytime for continuous 24/7 processing.'),button('Open AI Research →',()=>commandLink(d,'research')));departments.append(worker);
  const infrastructure=commandPanel('Office Connect & backups','Workspace-wide · remote relay and local recovery');
  const infra=d.infrastructure,b=infra?.bridge,bridgeStale=b&&b.state!=='STOPPED'&&(d.as_of-b.updated>360||d.as_of<b.updated);
  const aiq=d.ai_quality||{};

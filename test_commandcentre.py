@@ -112,8 +112,9 @@ class CommandCentre(unittest.TestCase):
         research.finish_research(self.db,job,research.analyse(job,'demo'),self.now)
         self.assertEqual(self.view()['research']['simulated'],1)
         self.assertEqual(self.view()['period']['discovered'],2)
-        research.heartbeat(self.db,'demo','live','PAUSED_OUTSIDE_HOURS',self.now)
-        self.assertEqual(self.view('ORG')['worker']['status'],'PAUSED')
+        research.heartbeat(self.db,'demo','live','IDLE',self.now)
+        self.assertEqual(self.view('ORG')['worker']['status'],'RECENT_HEARTBEAT')
+        self.assertTrue(self.view('ORG')['worker']['office_hours'])
         self.assertTrue(self.view('ORG')['worker']['qwen_compatible'])
     def test_period_boundaries_and_workload(self):
         date=datetime.now(w.IST).date()

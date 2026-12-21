@@ -3,7 +3,7 @@
 Evidence is an operator's redacted assertion, not independently verified.
 Scores measure rubric completeness, never probability of purchase.
 """
-import json, time, uuid
+import difflib, json, time, uuid
 from urllib.parse import urlsplit
 import identity
 
@@ -239,7 +239,11 @@ def view(db,user,leads):
         if e['lead_id'] in lead_ids:
             item=dict(e); lid=item.pop('lead_id')
             evidence_by_lead.setdefault(lid,[]).append(item)
-    blocked_names={identity.normalize_org_name(r['name']) for r in db.execute("SELECT name FROM lead WHERE workspace=? AND permission='BLOCKED'",(ws,)) if len(identity.normalize_org_name(r['name']))>=4}
+    blocked_names=[identity.normalize_org_name(r['name']) for r in db.execute("SELECT name FROM lead WHERE workspace=? AND permission='BLOCKED'",(ws,)) if len(identity.normalize_org_name(r['name']))>=4]
+    def is_dnc_match(name):
+        key=identity.normalize_org_name(name)
+        if len(key)<4: return False
+        return any(key==b or difflib.SequenceMatcher(None,key,b).ratio()>=0.86 for b in blocked_names)
     for lead in leads:
         ident=lead['id']; r=latest_by_lead.get(ident); h=handover_by_lead.get(ident)
         handover_data=None
@@ -248,10 +252,10 @@ def view(db,user,leads):
                  'note':h['note'],'approved_at':h['approved_at'],'resolution':h['resolution']}
         status=effective(lead,r,p,h)
         refs=json.loads(r['references_json']) if r else {}
-        dnc_warn=(lead['permission']!='BLOCKED' and identity.normalize_org_name(lead['name']) in blocked_names)
+        dnc_warn=(lead['permission']!='BLOCKED' and is_dnc_match(lead['name']))
         items[ident]={'status':status,'review':review_data(r),'evidence':evidence_by_lead.get(ident,[]),'handover':handover_data,
                       'synthetic':is_synthetic(lead),'dnc_name_match':dnc_warn,
                       'gates':{'fit':'FIT' in refs,'need':'NEED' in refs,'engagement':'ENGAGEMENT' in refs,
                          'permission':lead['permission']=='APPROVED' and 'PERMISSION' in refs,
                          'score':bool(r and r['score']>=p['threshold'] and r['policy_version']==p['version'])}}
-    return {'items':items,'policy':p,'criteria':CRITERIA,'signals':SIGNALS}
+    return {'items':items,'policy':p,'criteria':CRITERIA,'signals':SIGNALS,'direct_signals':sorted(DIRECT)}

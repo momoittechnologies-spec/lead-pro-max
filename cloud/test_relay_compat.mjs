@@ -30,7 +30,7 @@ test('worker.mjs validateSnapshot Phase 10 parity and officeHours IST boundaries
  assert.equal(validateSnapshot({...base,bridge_error:'OTHER'},now),false);
  assert.equal(validateSnapshot({...base,imported_requests:-1},now),false);
  assert.equal(validateSnapshot({...base,extra_pii:'nope'},now),false);
- assert.equal(officeHours(Date.parse('2026-12-20T03:29:00Z')/1000),false);
+ assert.equal(officeHours(Date.parse('2026-12-20T03:29:00Z')/1000),true);
  assert.equal(officeHours(Date.parse('2026-12-20T03:30:00Z')/1000),true);
- assert.equal(officeHours(Date.parse('2026-12-20T11:30:00Z')/1000),false);
+ assert.equal(officeHours(Date.parse('2026-12-20T11:30:00Z')/1000),true);
 });
