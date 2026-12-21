@@ -1,5 +1,5 @@
 """Local development only. No cloud or outreach credentials required."""
-import csv, io, json, sqlite3, sys, threading, time, uuid, getpass, hmac
+import csv, io, json, os, re, sqlite3, sys, threading, time, uuid, getpass, hmac
 from contextlib import contextmanager
 from http.cookies import SimpleCookie
 import backup
@@ -198,6 +198,32 @@ def _export_pipeline_csv(db,user):
         )])
     return buf.getvalue().encode('utf-8')
 
+_ORIGIN_RE = re.compile(r'https://[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}\Z')
+
+def load_public_origin(config_path=None):
+    """Optional HTTPS tunnel origin from LPM_PUBLIC_ORIGIN env or .data/portal.json."""
+    raw = os.environ.get('LPM_PUBLIC_ORIGIN', '').strip().rstrip('/')
+    if not raw:
+        p = Path(config_path) if config_path is not None else ROOT / '.data' / 'portal.json'
+        if p.is_file():
+            try:
+                cfg = json.loads(p.read_text(encoding='utf-8'))
+                if isinstance(cfg, dict):
+                    raw = str(cfg.get('public_origin', '')).strip().rstrip('/')
+            except (OSError, ValueError):
+                return ''
+    if not raw:
+        return ''
+    return raw if _ORIGIN_RE.fullmatch(raw) else ''
+
+def allowed_hosts_and_origins(public_origin=''):
+    hosts = {'127.0.0.1:8765', 'localhost:8765'}
+    origins = {'http://127.0.0.1:8765', 'http://localhost:8765'}
+    if public_origin and _ORIGIN_RE.fullmatch(public_origin):
+        hosts.add(urlsplit(public_origin).netloc)
+        origins.add(public_origin)
+    return hosts, origins
+
 class Handler(BaseHTTPRequestHandler):
     timeout = 15
 
@@ -225,9 +251,17 @@ class Handler(BaseHTTPRequestHandler):
             self.server.login_limiter = lim
         return lim
 
+    def _public_origin(self):
+        return getattr(self.server, 'public_origin', '') or ''
+
+    def _is_remote_https(self):
+        pub = self._public_origin()
+        return bool(pub) and self.headers.get('Host') == urlsplit(pub).netloc
+
     def guard(self, mutation=False):
-        if self.headers.get('Host') not in ('127.0.0.1:8765','localhost:8765'): return False
-        if mutation and self.headers.get('Origin') not in ('http://127.0.0.1:8765','http://localhost:8765'): return False
+        hosts, origins = allowed_hosts_and_origins(self._public_origin())
+        if self.headers.get('Host') not in hosts: return False
+        if mutation and self.headers.get('Origin') not in origins: return False
         return True
 
     def token(self):
@@ -268,7 +302,7 @@ class Handler(BaseHTTPRequestHandler):
             svg=b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#2447ee"/><stop offset="100%" stop-color="#11bfae"/></linearGradient></defs><rect width="48" height="48" rx="12" fill="url(#g)"/><path d="M12 34V14h6l6 10 6-10h6v20h-5V23l-7 10-7-10v11z" fill="#fff"/></svg>'
             return self.respond(200,svg,'image/svg+xml',extra_headers={'Cache-Control':'public, max-age=86400'})
         if self.path=='/api/health':
-            return self.respond(200,{'ok':True,'version':'21.0','outreach_enabled':False,'schedule':'24/7'})
+            return self.respond(200,{'ok':True,'version':'21.1','outreach_enabled':False,'schedule':'24/7'})
         try: path=urlsplit(self.path)
         except ValueError: return self.respond(400,{'error':'Invalid request path'})
         valid_sections={'/api/section/'+s for s in ('bootstrap','leads','research','qualification','workstation','email','sales','activity','team')}
@@ -389,7 +423,8 @@ class Handler(BaseHTTPRequestHandler):
                         lim.fail(username)
                         return self.respond(401,{'error':'Invalid credentials.'})
                     lim.succeed(username)
-                    return self.respond(200,{'ok':True},cookie='lpm='+token+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800')
+                    sec='; Secure' if self._is_remote_https() else ''
+                    return self.respond(200,{'ok':True},cookie='lpm='+token+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800'+sec)
                 user=identity.authenticate(db,self.token())
                 if not user: return self.respond(401,{'error':'Sign in required'})
                 if not hmac.compare_digest(self.headers.get('X-CSRF',''),user['csrf']): raise PermissionError()
@@ -397,7 +432,8 @@ class Handler(BaseHTTPRequestHandler):
                     with db:
                         db.execute('DELETE FROM session WHERE token_hash=?',(identity.digest(self.token()),))
                         identity.audit(db,user,'LOGOUT',user['name']+' signed out')
-                    return self.respond(200,{'ok':True},cookie='lpm=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
+                    sec='; Secure' if self._is_remote_https() else ''
+                    return self.respond(200,{'ok':True},cookie='lpm=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'+sec)
                 if self.path=='/api/change-password':
                     identity.change_password(db,user,self.token(),data['current_password'],data['new_password'])
                 elif self.path=='/api/reset-password':
@@ -562,6 +598,9 @@ if __name__ == '__main__':
     with ThreadingHTTPServer(('127.0.0.1',8765),Handler) as server:
         server.daemon_threads=True
         server.db_path=db_path
+        server.public_origin=load_public_origin()
         server.login_limiter=identity.LoginLimiter()
+        if server.public_origin:
+            print(f'Remote HTTPS tunnel origin allowed: {server.public_origin}',flush=True)
         print('Open http://127.0.0.1:8765  |  Ctrl+C to stop',flush=True)
         server.serve_forever()

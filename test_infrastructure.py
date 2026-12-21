@@ -192,6 +192,21 @@ class Infrastructure(unittest.TestCase):
             self.assertEqual(con.execute("SELECT city FROM campaign WHERE id='c1'").fetchone()[0], '')
             self.assertIsNone(con.execute('PRAGMA foreign_key_check').fetchone())
 
+    def test_public_origin_tunnel_allowlist(self):
+        import json, office
+        cfg = self.root / 'portal.json'
+        cfg.write_text(json.dumps({'public_origin': 'https://sales.momoittechnologies.com'}), encoding='utf-8')
+        pub = office.load_public_origin(cfg)
+        self.assertEqual(pub, 'https://sales.momoittechnologies.com')
+        hosts, origins = office.allowed_hosts_and_origins(pub)
+        self.assertIn('sales.momoittechnologies.com', hosts)
+        self.assertIn('https://sales.momoittechnologies.com', origins)
+        self.assertNotIn('evil.example', hosts)
+        # Rejects http://, paths, ports, and wildcards.
+        for bad in ('http://sales.momoittechnologies.com', 'https://sales.momoittechnologies.com/app', 'https://sales.momoittechnologies.com:8443', 'https://*.momoittechnologies.com'):
+            cfg.write_text(json.dumps({'public_origin': bad}), encoding='utf-8')
+            self.assertEqual(office.load_public_origin(cfg), '')
+
     def test_worker_redirects_windowless_and_cloud_ui_syntax(self):
         import ast, shutil, subprocess
         root = Path(__file__).resolve().parent
