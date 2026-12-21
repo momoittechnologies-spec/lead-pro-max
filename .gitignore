@@ -9,4 +9,6 @@ __pycache__/
 .wrangler/
 node_modules/
 cloud/wrangler.toml
+cloud/wrangler.jsonc
+cloud/wrangler.json
 cloud/.dev.vars*
