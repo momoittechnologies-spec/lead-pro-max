@@ -5,7 +5,7 @@
 [![Outreach: Disabled](https://img.shields.io/badge/Automated_Outreach-Disabled-00897f.svg)](#boundaries)
 [![Local AI: Ollama Qwen3:4b](https://img.shields.io/badge/Local_AI-Ollama_Qwen3%3A4b-2449e8.svg)](#local-qwen-and-live-source-pilot-optional)
 
-Enterprise-grade, human-in-the-loop virtual sales office through **Phase 14 (`v14.0.0`)**: Office Connect control plane, CEO command centre, local sales closing, email intelligence, daily marketing workstation, evidence-based qualification, multi-region AI research pilot, and repeat-opportunity renewal cycles. **Zero paid APIs, zero external runtime packages (Python stdlib), zero AI voice agents, and zero automated outreach.** The office portal remains a localhost operational workspace, not an internet-facing public SaaS server. Source code is published under [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE), [SECURITY.md](SECURITY.md), and [CHANGELOG.md](CHANGELOG.md)); private `.data/`, databases, backups, and deployment configs remain strictly local and excluded by `.gitignore`.
+Enterprise-grade, human-in-the-loop virtual sales office through **Phase 19 (`v19.0.0`)**: Office Connect control plane, CEO command centre, local sales closing, email intelligence, daily marketing workstation, evidence-based qualification, multi-region AI research pilot (Wikidata + OpenStreetMap Overpass city bounding boxes), provenance-tagged CSV import with inline dry-run preview & DNC protection, SSRF-safe single-page public summaries, silent Windows background operation, and repeat-opportunity renewal cycles. **Zero paid APIs, zero external runtime packages (Python stdlib), zero AI voice agents, and zero automated outreach.** The office portal remains a localhost operational workspace, not an internet-facing public SaaS server. Source code is published under [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE), [SECURITY.md](SECURITY.md), and [CHANGELOG.md](CHANGELOG.md)); private `.data/`, databases, backups, and deployment configs remain strictly local and excluded by `.gitignore`.
 
 ## Start on Windows
 
@@ -15,11 +15,13 @@ Download the repository ZIP (Code → Download ZIP) or update your local checkou
 
 After initial setup, run `.\Install-Office-Schedule.ps1` once in PowerShell to register silent `pythonw.exe` Windows Task Scheduler tasks for both **LEAD PRO MAX Portal** and **LEAD PRO MAX Office Connect** (logs go to `.data\logs\portal.log` and `.data\logs\bridge.log` with automatic 5 MB rotation). Use `.\Status-Office.ps1` to check status/health and `.\Stop-Office.ps1` (or `.\Stop-Office.ps1 -Disable`) to stop cleanly.
 
-## Phase 17 · Compliant discovery & enrichment (zero scraping)
+## Phases 17–19 · Compliant discovery, city bounding boxes & operational polish
 
-- **OpenStreetMap Overpass (`OVERPASS`):** Free ODbL public directory connector across `Andhra Pradesh`, `Telangana`, `Karnataka`, `Tamil Nadu`, and `Maharashtra` for hospitals, universities, and hotels. Collects organisation-level metadata only and explicitly drops `phone`/`email`/`contact:email` tags.
-- **CSV organisation importer (`POST /api/import-csv`):** Manager-only dry-run preview + commit import (up to 100 rows) with mandatory provenance, fuzzy duplicate detection (`difflib`), and sticky `DO_NOT_CONTACT` blocking. Personal contact columns are ignored.
-- **Single-page public summary (`POST /api/fetch-page-summary`):** Operator-initiated inside **Add evidence** (never bulk crawling). Blocks all private/loopback/metadata IPs, enforces `robots.txt` (fails closed), disables redirects/proxies, caps HTML at 200 KB, and redacts emails/Indian phone numbers for human review & attestation.
+- **OpenStreetMap Overpass (`OVERPASS`):** Free ODbL public directory connector across `Andhra Pradesh`, `Telangana`, `Karnataka`, `Tamil Nadu`, and `Maharashtra` for hospitals, universities, and hotels—now with **16 curated city/hub bounding boxes** (`Visakhapatnam`, `Vijayawada`, `Tirupati`, `Guntur`, `Kadapa`, `Hyderabad`, `Warangal`, `Bengaluru`, `Mysuru`, `Mangaluru`, `Chennai`, `Coimbatore`, `Madurai`, `Mumbai`, `Pune`, `Nagpur`) for fast spatial-index queries. Collects organisation-level metadata only and explicitly drops `phone`/`email`/`contact:email` tags.
+- **CSV organisation importer (`POST /api/import-csv`):** Manager-only inline **dry-run preview modal** with chips (`Ready to import`, `Fuzzy duplicates`, `DNC blocked`, `Row errors`), **Edit CSV**, and one-click **Confirm & import** (up to 100 rows). Requires provenance, ignores personal contact columns, and blocks sticky `DO_NOT_CONTACT` near-matches.
+- **Single-page public summary (`POST /api/fetch-page-summary`):** Operator-initiated inside **Add evidence** on organisation records (hidden on synthetic scenarios, never bulk crawling). Blocks all private/loopback/metadata IPs, enforces `robots.txt` (fails closed), disables redirects/proxies, caps HTML at 200 KB, and redacts emails/Indian phone numbers for human review & attestation.
+- **Campaign retry & diagnostics:** Manager-only `POST /api/campaign-retry` (**Retry campaign** button on failed campaign cards), `python worker.py --diagnose --check-overpass` (minimal 1-result Vijayawada bbox probe), and actionable `UPSTREAM_GATEWAY` guidance for transient `HTTP 502`/`503`/`504` responses.
+- **Lead pipeline filters & DNC badge:** Source dropdown (`OpenStreetMap`, `Wikidata`, `CSV import`, `Manual intake`, `Synthetic`) and `Possible DNC match` advisory badges directly on Kanban cards.
 
 ## Explore the sales office
 
@@ -33,7 +35,7 @@ After initial setup, run `.\Install-Office-Schedule.ps1` once in PowerShell to r
 ## Try the research workflow
 
 1. Open AI Research and inspect/edit the seeded MOMO service profile. It is a suggested starting profile, not a fresh website audit.
-2. Create a campaign. Select Synthetic sandbox and one of the three pilot sectors. Only Andhra Pradesh is available in this pilot.
+2. Create a campaign. Select Synthetic sandbox and one of the three pilot sectors across five supported India regions (`Andhra Pradesh`, `Telangana`, `Karnataka`, `Tamil Nadu`, `Maharashtra`).
 3. Double-click `Start-Research-Demo.cmd` in a second terminal. It processes synthetic campaigns and simulates AI results, even outside office hours. Keep the main portal running.
 4. Refresh the Research Department to view discovery counts, worker heartbeat and jobs finished. Then open Lead intelligence → View research dossier. Each report is explicitly marked simulated, with source facts, research questions and unknown buying intent.
 5. Stop the demo worker with Ctrl+C. Keep at most one worker running.
@@ -43,7 +45,7 @@ After initial setup, run `.\Install-Office-Schedule.ps1` once in PowerShell to r
 - For synthetic data with actual local model inference, first start your existing Ollama installation and confirm `qwen3:4b` is available with `ollama list`. Run `Start-Research.cmd` (or `python worker.py --mode local-ai`). Create a fresh synthetic campaign for a sector you have not yet processed. Previously discovered organisations are not duplicated.
 - For real organisation-level Wikidata records, choose the Wikidata source in a campaign and explicitly confirm public-source discovery. Run `python worker.py --mode live` in the second terminal. Only this mode processes Wikidata tasks. Starts new jobs between 09:00 and 17:00 IST; an in-flight operation may finish after hours. The PC must be on; a worker restart reclaims expired leases. It does not automatically start with Windows yet.
 - The discovery connector makes one small query using fixed sector and geographic identifiers (up to 20 rows). Coverage is incomplete; listed websites are metadata only and are not crawled. No personal contacts are collected. The source rendering is a structured snapshot, not a first-party statement. Validate it during review.
-- Live source and model runtime were not executed in the development environment. The API contract was exercised with fixtures and a mocked local model. The first real pilot must be observed on the office PC. A failed job displays an error and remains review-only; retry from its dossier after checking the endpoint. Discovery errors require a new campaign.
+- Failed research jobs display an error and remain review-only; retry from the dossier after checking the endpoint. Failed discovery campaigns can be re-queued via **Retry campaign** (managers only, respecting the 1-pending-per-source guard). Run `python worker.py --diagnose --check-live --check-overpass` to check external Wikidata and Overpass reachability.
 - No automatic cloud model fallback, Google Maps extraction, LinkedIn automation, email or AI voice. No paid API dependency.
 
 ## Try Phase 4 qualification
@@ -120,7 +122,7 @@ Follow the **[Phase 9 deployment and pairing runbook](cloud/DEPLOYMENT.md)**. De
 
 ## Developer checks
 
-Run `python -m unittest -v` from this folder, or `.\Verify-All.ps1` for the full offline verification suite (Python tests, `python worker.py --diagnose`, JS syntax checks, PowerShell syntax check, and `cloud/test_worker.mjs` on Node 22.13+). The tests use temporary or in-memory data, mocked model responses and local HTTP only. Browser rendering could not be smoke-tested in the development environment because the Chromium executable is missing. JavaScript syntax and HTML element IDs were checked.
+Run `python -m unittest -v` from this folder, or `.\Verify-All.ps1` for the full offline verification suite (Python tests, `python worker.py --diagnose`, JS syntax checks, PowerShell AST checks, and `cloud/test_worker.mjs` on Node 22.13+). The tests use temporary or in-memory data, mocked model responses and local HTTP only. Live local UI smoke checks run against an isolated disposable fictional database.
 
 ## Phase 10 · Hardening, diagnostics & UX upgrades
 
