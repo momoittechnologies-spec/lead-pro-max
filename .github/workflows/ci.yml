@@ -53,6 +53,17 @@ jobs:
           print("HTML/JS ID check OK")
       - name: Run Node 20 Office Connect compatibility tests
         run: node --test cloud/test_relay_compat.mjs
+      - name: Validate wrangler.jsonc.example syntax
+        shell: python
+        run: |
+          import json, re
+          from pathlib import Path
+          raw = Path("cloud/wrangler.jsonc.example").read_text(encoding="utf-8")
+          cfg = json.loads(re.sub(r"^\s*//.*$", "", raw, flags=re.M))
+          assert cfg["preview_urls"] is False
+          assert cfg["observability"]["enabled"] is True
+          assert cfg["observability"]["traces"]["enabled"] is True
+          print("wrangler.jsonc.example OK")
       - name: Check PowerShell scripts (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

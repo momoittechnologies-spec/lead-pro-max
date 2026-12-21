@@ -9,7 +9,7 @@ export const HTML=`<!doctype html>
 <div id="office-state" class="state-grid"></div>
 <div class="section-head"><div><h2>Last synchronised performance</h2><p id="source-note">Fictional and organisation figures are separate.</p></div><label>Source<select id="source"><option value="synthetic">Fictional simulation</option><option value="organisation">Organisation aggregates</option></select></label></div>
 <div id="stats" class="metrics"></div>
-<section class="panel"><div class="section-head"><div><h2>Queue research for the next office session</h2><p>Remote requests are fictional discovery only. The PC imports each request into the local research workflow during 09:00–17:00 IST.</p></div><span id="pending" class="badge"></span></div>
+<section class="panel"><div class="section-head"><div><h2>Queue research for the next office session</h2><p>Remote requests are fictional discovery only. The PC imports each request into the local research workflow during 09:00–17:00 IST.</p></div><div class="controls"><button type="button" id="archive-requests" hidden>Prune old cancelled</button><span id="pending" class="badge"></span></div></div>
 <form id="request-form" class="request-form"><label>Sector<select name="sector"><option value="HEALTHCARE">Hospitals</option><option value="EDUCATION">Universities</option><option value="HOSPITALITY">Hotels</option></select></label><label>Maximum records<input name="limit_count" type="number" min="1" max="20" value="5" required></label><button class="primary">Queue synthetic research</button></form><p id="request-status" role="alert"></p>
 <div id="requests" class="requests"></div></section>
 <p class="foot">This is the remote control plane, not the full employee portal. Imported means a campaign was saved locally, not that research finished. All outreach remains disabled.</p>
@@ -45,6 +45,7 @@ function render(d){
  $('last-sync').textContent=d.snapshot?'Snapshot as of '+stamp(x.observed)+' · Received '+stamp(d.snapshot.received)+(offline?' · Offline or stale':' · Recent bridge contact'):'No office snapshot yet. Cloud queue is available.';
  $('office-state').replaceChildren(card('Office bridge',offline?'Offline / unreported':label(x.bridge_state),x?.bridge_error?'Issue: '+label(x.bridge_error):'Heartbeat is not GPU verification'),card('Local worker mode',x?x.bridge_mode:'Unknown',x?.worker?label(x.worker.state)+' · '+stamp(x.worker.updated):'No worker heartbeat'),card('Active staff',x?x.active_members:'—',typeof x?.imported_requests==='number'?x.imported_requests+' remote imports':'Last published count'),card('Local backup',x?.backup_status==='ERROR'?'ERROR — Check PC':x?.backup_at?stamp(x.backup_at):'Not reported',x?.backup_status==='ERROR'?'Run Start-Backup.cmd on office PC':'Local copy; not cloud backup'));
  $('pending').textContent=d.pending+' / 5 pending'+(d.queue_total>=4000?' · Queue '+d.queue_total+'/5000':'');
+ $('archive-requests').hidden=!(d.queue_total>=4000||d.requests.some(r=>r.state==='CANCELLED'));
  showStats();$('requests').replaceChildren();
  if(!d.requests.length)$('requests').append(el('p','No remote requests yet.','empty'));
  for(const r of d.requests){const p=card(label(r.state),label(r.sector),r.limit_count+' max · '+stamp(r.created)+' · Attempts '+r.attempts);
@@ -59,6 +60,7 @@ async function refresh(){const ticket=++epoch;try{const d=await api('office');if
 $('login-form').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;$('login-status').textContent='';try{const key=new FormData(e.target).get('key');await api('login',{key});e.target.reset();await refresh()}catch(err){$('login-status').textContent=err.message}finally{b.disabled=false}};
 $('logout').onclick=async()=>{try{await api('logout',{});loggedOut()}catch(e){if(e.status===401)loggedOut();else $('request-status').textContent=e.message}};
 $('clear-snapshot').onclick=async()=>{if(!confirm('Clear the cloud aggregate snapshot? A running office bridge may publish a new one.'))return;try{await api('clear-snapshot',{});await refresh()}catch(e){$('request-status').textContent=e.message}};
+$('archive-requests').onclick=async()=>{if(!confirm('Remove unclaimed CANCELLED requests older than 30 days? IMPORTED deduplication IDs are always preserved.'))return;const b=$('archive-requests');b.disabled=true;try{const r=await api('archive-requests',{});$('request-status').textContent='Pruned '+r.pruned+' old cancelled request(s).';await refresh()}catch(e){$('request-status').textContent=e.message}finally{b.disabled=false}};
 $('refresh').onclick=refresh;$('source').onchange=showStats;
 $('request-form').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;const f=new FormData(e.target);const sector=f.get('sector'),limit_count=Number(f.get('limit_count')),sig=sector+':'+limit_count;
  if(!requestId||requestSignature!==sig){requestId=crypto.randomUUID().replaceAll('-','');requestSignature=sig}

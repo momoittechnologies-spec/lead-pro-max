@@ -18,11 +18,11 @@ cd cloud
 npx wrangler@4 login
 npx wrangler@4 whoami
 npx wrangler@4 d1 create leadpromax-office
-Copy-Item wrangler.toml.example wrangler.toml
-notepad wrangler.toml
+Copy-Item wrangler.jsonc.example wrangler.jsonc
+notepad wrangler.jsonc
 ```
 
-If a dedicated **leadpromax-office** database already exists, use its ID; do not create a duplicate. Edit `database_id` to the actual new D1 UUID. Edit `PUBLIC_ORIGIN` to the exact Workers subdomain URL assigned to your account, in the format `https://leadpromax-office.<account-subdomain>.workers.dev`. Keep `preview_urls = false`. The Worker deliberately fails closed without both independently generated key hashes and the required D1 binding.
+If a dedicated **leadpromax-office** database already exists, use its ID; do not create a duplicate. Edit `database_id` to the actual new D1 UUID. Edit `PUBLIC_ORIGIN` to the exact Workers subdomain URL assigned to your account, in the format `https://leadpromax-office.<account-subdomain>.workers.dev` (or your custom HTTPS domain). Keep `preview_urls: false` and `observability.enabled` / `logs.enabled` / `traces.enabled` set to `true`. The Worker deliberately fails closed without both independently generated key hashes and the required D1 binding. (`wrangler.toml.example` remains supported as a legacy alternative.)
 
 ```powershell
 npx wrangler@4 d1 migrations apply leadpromax-office --remote
@@ -66,7 +66,7 @@ Now open the exact deployed Worker URL. Confirm that unsigned access to `/api/of
 5. Stop the connected worker with Ctrl+C, then refresh Office Connect. If the final publication succeeds, it reports Stopped; otherwise the snapshot becomes stale after six minutes. Restart the connected worker. No duplicate local campaign should be created for the same request ID.
 6. After demo acceptance, switch mode in `.data/bridge.json` to `local-ai` and restart, if the installed `qwen3:4b` model is available and you want actual locally generated analysis on fictional sources. `live` processes the existing locally approved Wikidata workflow, but intentionally does not claim cloud synthetic requests. Keep actual-organisation aggregate sharing off until separately approved by the CEO. If you later explicitly opt in, `share_organisation: true` shares only aggregate numbers, including commercial totals; restart to apply it.
 
-Do not start both the legacy worker and connected worker. They share an OS lock. Synthetic work and backups use no paid AI service. The relay limits the active remote queue to five, holds a single latest snapshot, displays the last 50 requests with active ones first, and stops accepting requests at 5,000 total stored IDs. Never delete request IDs merely to retry; they are deduplication history.
+Do not start both the legacy worker and connected worker. They share an OS lock. Synthetic work and backups use no paid AI service. The relay limits the active remote queue to five, holds a single latest snapshot, displays the last 50 requests with active ones first, and stops accepting requests at 5,000 total stored IDs. Never delete request IDs merely to retry; they are deduplication history. Use the **Prune old cancelled** button (`POST /api/archive-requests`) to safely remove unclaimed `CANCELLED` rows older than 30 days while preserving all `IMPORTED` deduplication IDs.
 
 ## 4. Windows office-hours automation
 
@@ -121,10 +121,16 @@ Official deployment documentation: [Worker limits](https://developers.cloudflare
 From the repository root:
 
 ```powershell
+.\Verify-All.ps1
+# Or individually (use Node 22.13+ / 24 LTS for cloud/test_worker.mjs):
 python -m unittest discover -v
+node --test cloud/test_relay_compat.mjs
 node --test cloud/test_worker.mjs
 node --check cloud/worker.mjs
+node --check cloud/ui.mjs
 node --check app.js
+node --check ui/format.js
+node --check ui/charts.js
 ```
 
 The Node test uses the built-in SQLite module (Node 22.13+ recommended; Node 24 was used during development) to execute the actual D1 SQL and Worker request handler in a local test environment. Python tests verify atomic import, repeat lease acknowledgement, office hours, workspace/source filtering, aggregate-only export, local fallback, backup integrity, restore staging and process locking. No production Worker, actual D1 deployment, Windows Task Scheduler operation or live Ollama inference is verified by these offline tests. Use the acceptance checks above before enabling real records.

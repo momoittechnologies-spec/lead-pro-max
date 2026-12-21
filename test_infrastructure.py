@@ -123,4 +123,20 @@ class Infrastructure(unittest.TestCase):
             backup.stage_restore(corrupt,self.root/'invalid.sqlite')
         self.assertFalse((self.root/'invalid.sqlite').exists())
 
+    def test_cross_language_snapshot_contract_with_cloud_worker(self):
+        import shutil, subprocess
+        if not shutil.which('node'):
+            self.skipTest('Node.js not available')
+        report=bridge.build_snapshot(self.db,'demo',self.cfg|{'share_organisation':True},'READY',self.now)
+        payload=json.dumps(report,separators=(',',':'))
+        self.assertLessEqual(len(payload.encode('utf-8')),8192)
+        root=Path(__file__).resolve().parent
+        # Validate actual Python-emitted snapshot JSON against Worker JS validateSnapshot().
+        proc=subprocess.run(
+            ['node','--input-type=module','-e',
+             "import {validateSnapshot} from './cloud/worker.mjs'; const d=JSON.parse(process.argv[1]); if(!validateSnapshot(d, d.observed)) process.exit(2);",
+             payload],
+            cwd=str(root),capture_output=True,text=True,timeout=15)
+        self.assertEqual(proc.returncode,0,proc.stderr)
+
 if __name__=='__main__':unittest.main()
