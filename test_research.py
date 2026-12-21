@@ -187,3 +187,79 @@ class Research(unittest.TestCase):
         import sqlite3
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute('DELETE FROM ai_feedback WHERE id=?',(fid,))
+
+    def test_phase17_overpass_migration_csv_and_ssrf_guard(self):
+        import io, sqlite3
+        from unittest.mock import MagicMock
+        # 1. Overpass query/parser extracts org metadata and DROPS phone/email tags.
+        ql=research.make_overpass_query('HEALTHCARE',5,'Telangana')
+        self.assertIn('ISO3166-2"="IN-TS"',ql)
+        self.assertIn('"amenity"="hospital"',ql)
+        with self.assertRaises(ValueError): research.make_overpass_query('HEALTHCARE',5,'Mars')
+        parsed=research.parse_overpass({'elements':[
+            {'type':'way','id':12345,'tags':{
+                'name':'Riverfront Hospital','addr:city':'Vijayawada','website':'https://example.org',
+                'phone':'+91 9876543210','email':'private@example.org','contact:email':'secret@example.org'
+            }},
+        ]},'HEALTHCARE',5,'Andhra Pradesh')
+        self.assertEqual(parsed[0]['id'],'osm:way/12345')
+        self.assertIn('Vijayawada',parsed[0]['evidence'])
+        self.assertNotIn('9876543210',parsed[0]['evidence'])
+        self.assertNotIn('private@example.org',parsed[0]['evidence'])
+        self.assertNotIn('secret@example.org',parsed[0]['evidence'])
+        # Overpass campaign requires live mode tuple & preserves existing DB on migration.
+        cid=research.create_campaign(self.db,self.manager,'OSM AP','HEALTHCARE','OVERPASS',5,'Andhra Pradesh')
+        self.assertIsNone(research.claim_campaign(self.db,'demo','DEMO',1))
+        claimed=research.claim_campaign(self.db,'demo',('WIKIDATA','OVERPASS'),1)
+        self.assertEqual(claimed['id'],cid)
+        self.assertTrue(research.finish_campaign(self.db,'demo',claimed['token'],parsed,2))
+        self.assertEqual(self.db.execute("SELECT source FROM lead WHERE id='osm:way/12345'").fetchone()[0],'OpenStreetMap')
+        # 2. Legacy Phase 9/16 schema migration preserves existing rows + foreign keys.
+        import office
+        legacy=sqlite3.connect(':memory:'); legacy.row_factory=sqlite3.Row
+        self.addCleanup(legacy.close)
+        legacy.execute('PRAGMA foreign_keys=ON')
+        schema_old=(office.ROOT/'schema.sql').read_text(encoding='utf-8').replace("'DEMO','WIKIDATA','OVERPASS'","'DEMO','WIKIDATA'")
+        legacy.executescript(schema_old)
+        office.seed(legacy)
+        legacy.execute("INSERT INTO campaign(workspace,id,title,sector,region,source,limit_count,profile,created) VALUES('demo','c1','Old','HEALTHCARE','Andhra Pradesh','WIKIDATA',5,'{}',1)")
+        legacy.execute("INSERT INTO bridge_import VALUES('demo','r1','c1','HEALTHCARE',5,1)")
+        legacy.commit()
+        office.ensure_columns(legacy)
+        office.migrate_overpass_source(legacy)
+        self.assertEqual(legacy.execute('SELECT count(*) FROM campaign').fetchone()[0],1)
+        self.assertEqual(legacy.execute('SELECT count(*) FROM bridge_import').fetchone()[0],1)
+        self.assertIsNone(legacy.execute('PRAGMA foreign_key_check').fetchone())
+        legacy.execute("INSERT INTO campaign(workspace,id,title,sector,region,source,limit_count,profile,created) VALUES('demo','c2','OSM','HEALTHCARE','Andhra Pradesh','OVERPASS',5,'{}',2)")
+        # 3. Provenance-tagged CSV importer with fuzzy dedupe & sticky DNC check.
+        with self.db:
+            self.db.execute("UPDATE lead SET permission='BLOCKED' WHERE id='0'") # Lakeview Clinic
+        csv_data='name,note,email\nLakeview Clinics,Similar to blocked,ignore@x.com\nRiverfront Hospital,Already imported,ignore@y.com\nGolden Star Clinic,New synthetic,ignore@z.com\n'
+        prev=research.import_csv(self.db,self.manager,csv_data,True,'Fictional conference',dry_run=True)
+        self.assertEqual((prev['will_add'],len(prev['duplicates']),len(prev['dnc_warnings'])),(1,1,1))
+        done=research.import_csv(self.db,self.manager,csv_data,True,'Fictional conference',dry_run=False)
+        self.assertEqual(done['added'],1)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM lead WHERE name='Golden Star Clinic'").fetchone()[0],1)
+        # 4. SSRF guard blocks loopback/private IPs; extractor respects robots.txt and redacts contacts.
+        for bad in ('http://127.0.0.1:8765/','http://169.254.169.254/latest/meta-data/','ftp://example.org/','http://10.0.0.1/'):
+            with self.assertRaises(ValueError):
+                research.fetch_public_text(bad,check_robots=False)
+        class FakeResp:
+            def __init__(self,data,ctype): self._d=data; self.headers={'Content-Type':ctype}
+            def read(self,n=-1): return self._d[:n] if n>=0 else self._d
+            def __enter__(self): return self
+            def __exit__(self,*a): return False
+        class FakeOpener:
+            def __init__(self,robots,html): self.robots=robots; self.html=html
+            def open(self,req,timeout=10):
+                if req.full_url.endswith('/robots.txt'):
+                    return FakeResp(self.robots.encode(),'text/plain')
+                return FakeResp(self.html.encode(),'text/html; charset=utf-8')
+        with patch('research.socket.getaddrinfo',return_value=[(2,1,6,'',('93.184.216.34',443))]):
+            with self.assertRaises(ValueError):
+                research.fetch_public_text('https://example.org/private',opener=FakeOpener('User-agent: *\nDisallow: /private','<html><body>hi</body></html>'))
+            res=research.fetch_public_text('https://example.org/about',opener=FakeOpener('User-agent: *\nAllow: /','<html><body><script>evil()</script><p>We serve hospitals. Call +91 9876543210 or email team@example.org.</p></body></html>'))
+            self.assertIn('We serve hospitals.',res['excerpt'])
+            self.assertNotIn('evil()',res['excerpt'])
+            self.assertNotIn('9876543210',res['excerpt'])
+            self.assertNotIn('team@example.org',res['excerpt'])

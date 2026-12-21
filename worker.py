@@ -129,7 +129,7 @@ _QUEUE_ORDER = ('email', 'research', 'campaign')
 _last_kind = {}
 
 def step(db,workspace,mode,now=None,fair=True):
-    source='WIKIDATA' if mode=='live' else 'DEMO'
+    source=('WIKIDATA','OVERPASS') if mode=='live' else 'DEMO'
     clock=now or (lambda:int(time.time()))
     research.heartbeat(db,workspace,mode,'CHECKING',clock())
     def run_email():

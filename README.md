@@ -15,6 +15,12 @@ Download the repository ZIP (Code → Download ZIP) or update your local checkou
 
 After initial setup, run `.\Install-Office-Schedule.ps1` once in PowerShell to register silent `pythonw.exe` Windows Task Scheduler tasks for both **LEAD PRO MAX Portal** and **LEAD PRO MAX Office Connect** (logs go to `.data\logs\portal.log` and `.data\logs\bridge.log` with automatic 5 MB rotation). Use `.\Status-Office.ps1` to check status/health and `.\Stop-Office.ps1` (or `.\Stop-Office.ps1 -Disable`) to stop cleanly.
 
+## Phase 17 · Compliant discovery & enrichment (zero scraping)
+
+- **OpenStreetMap Overpass (`OVERPASS`):** Free ODbL public directory connector across `Andhra Pradesh`, `Telangana`, `Karnataka`, `Tamil Nadu`, and `Maharashtra` for hospitals, universities, and hotels. Collects organisation-level metadata only and explicitly drops `phone`/`email`/`contact:email` tags.
+- **CSV organisation importer (`POST /api/import-csv`):** Manager-only dry-run preview + commit import (up to 100 rows) with mandatory provenance, fuzzy duplicate detection (`difflib`), and sticky `DO_NOT_CONTACT` blocking. Personal contact columns are ignored.
+- **Single-page public summary (`POST /api/fetch-page-summary`):** Operator-initiated inside **Add evidence** (never bulk crawling). Blocks all private/loopback/metadata IPs, enforces `robots.txt` (fails closed), disables redirects/proxies, caps HTML at 200 KB, and redacts emails/Indian phone numbers for human review & attestation.
+
 ## Explore the sales office
 
 - CEO: executive command centre, overview, card pipeline, workforce, activity history and research campaigns.

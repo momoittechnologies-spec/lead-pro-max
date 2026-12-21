@@ -1,9 +1,11 @@
 """Controlled discovery and evidence-led research. No outreach or personal contacts."""
-import json, re, time, uuid
+import csv, difflib, io, ipaddress, json, re, socket, time, uuid
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
 from urllib.error import HTTPError
+from urllib.robotparser import RobotFileParser
 import identity
 
 SECTORS = {
@@ -18,12 +20,26 @@ REGIONS = {
     'Tamil Nadu':'Q1445',
     'Maharashtra':'Q1191',
 }
+OSM_REGIONS = {
+    'Andhra Pradesh':'IN-AP',
+    'Telangana':'IN-TS',
+    'Karnataka':'IN-KA',
+    'Tamil Nadu':'IN-TN',
+    'Maharashtra':'IN-MH',
+}
+OSM_TAGS = {
+    'HEALTHCARE':('amenity','hospital'),
+    'EDUCATION':('amenity','university'),
+    'HOSPITALITY':('tourism','hotel'),
+}
 REGION='Andhra Pradesh'
 PROMPT_VERSION='10.1'
 LEASE=300
 MAX_ATTEMPTS=3
 DEFAULT_SERVICES=['Custom software', 'ERP and CRM', 'Mobile applications', 'AI and workflow automation', 'SaaS engineering']
 WDQS='https://query.wikidata.org/sparql'
+OVERPASS='https://overpass-api.de/api/interpreter'
+PUBLIC_SOURCES=('WIKIDATA','OVERPASS')
 USER_AGENT='LeadProMax/1.0 (https://www.momoittechnologies.com; info@momoittechnologies.com)'
 OLLAMA='http://127.0.0.1:11434/api/generate'
 OLLAMA_BASE='http://127.0.0.1:11434'
@@ -57,10 +73,11 @@ class NoRedirect(HTTPRedirectHandler):
 # Fixed endpoints only. No proxies, URL following, or model-selected tools.
 OPENER=build_opener(ProxyHandler({}),NoRedirect())
 def request_json(url, *, data=None, headers=None, timeout=45, max_bytes=1_000_000):
-    # Caller-controlled URL paths are prohibited. For Wikidata only query params differ.
+    # Caller-controlled URL paths are prohibited. Only fixed Wikidata/Overpass/loopback Ollama endpoints allowed.
     p=urlsplit(url)
     if not ((url==OLLAMA and data is not None) or
-            (p.scheme=='https' and p.netloc=='query.wikidata.org' and p.path=='/sparql' and data is None and not p.fragment)):
+            (p.scheme=='https' and p.netloc=='query.wikidata.org' and p.path=='/sparql' and data is None and not p.fragment) or
+            (url==OVERPASS and data is not None and not p.fragment)):
         raise ValueError('Unapproved research endpoint')
     req=Request(url,data=data,headers=headers or {})
     with OPENER.open(req,timeout=timeout) as response:
@@ -99,7 +116,7 @@ def save_profile(db,user,company,services,ideal_client):
 def create_campaign(db,user,title,sector,source,limit_count,region=REGION,query_offset=0,include_subclasses=False):
     if user['role'] not in identity.MANAGERS: raise PermissionError()
     title=clean_text(title,100)
-    if sector not in SECTORS or source not in ('DEMO','WIKIDATA') or type(limit_count) is not int or not 1<=limit_count<=20: raise ValueError('Invalid campaign')
+    if sector not in SECTORS or source not in ('DEMO','WIKIDATA','OVERPASS') or type(limit_count) is not int or not 1<=limit_count<=20: raise ValueError('Invalid campaign')
     if region not in REGIONS: raise ValueError('Unsupported region')
     if type(query_offset) is not int or not 0<=query_offset<=500: raise ValueError('Offset must be between 0 and 500')
     if type(include_subclasses) is not bool: raise ValueError('Invalid subclass flag')
@@ -138,14 +155,19 @@ def heartbeat(db,workspace,mode,state,now):
         db.execute('INSERT INTO worker_heartbeat VALUES(?,?,?,?) ON CONFLICT(workspace) DO UPDATE SET mode=excluded.mode,state=excluded.state,updated=excluded.updated',
                   (workspace,mode,state,now))
 
+def _source_tuple(source):
+    return (source,) if isinstance(source,str) else tuple(source)
+
 def claim_campaign(db,workspace,source,now):
+    sources=_source_tuple(source)
+    ph=','.join('?'*len(sources))
     with db:
-        db.execute("""UPDATE campaign SET state='ERROR',token=NULL,expires=NULL,message='Retry limit reached after interruptions'
-                   WHERE workspace=? AND source=? AND state='RUNNING' AND expires<=? AND attempts>=?""",(workspace,source,now,MAX_ATTEMPTS))
-        return db.execute("""UPDATE campaign SET state='RUNNING',token=?,expires=?,attempts=attempts+1
-          WHERE rowid=(SELECT rowid FROM campaign WHERE workspace=? AND source=? AND attempts<?
+        db.execute(f"""UPDATE campaign SET state='ERROR',token=NULL,expires=NULL,message='Retry limit reached after interruptions'
+                   WHERE workspace=? AND source IN ({ph}) AND state='RUNNING' AND expires<=? AND attempts>=?""",(workspace,*sources,now,MAX_ATTEMPTS))
+        return db.execute(f"""UPDATE campaign SET state='RUNNING',token=?,expires=?,attempts=attempts+1
+          WHERE rowid=(SELECT rowid FROM campaign WHERE workspace=? AND source IN ({ph}) AND attempts<?
           AND (state='QUEUED' OR (state='RUNNING' AND expires<=?)) ORDER BY created,rowid LIMIT 1) RETURNING *""",
-          (uuid.uuid4().hex,now+LEASE,workspace,source,MAX_ATTEMPTS,now)).fetchone()
+          (uuid.uuid4().hex,now+LEASE,workspace,*sources,MAX_ATTEMPTS,now)).fetchone()
 
 def make_query(sector,count,region=REGION,offset=0,include_subclasses=False):
     # Only enumerated values and bounded integers are interpolated.
@@ -212,10 +234,57 @@ FIXTURES={
  'HOSPITALITY':_make_fixtures('hotel','Hotel',['Fictional hotel; reception handles reservation enquiries.','Fictional hotel; booking system details are unknown.']),
 }
 
+def make_overpass_query(sector,count,region=REGION):
+    """Build bounded Overpass QL query using strictly enumerated OSM tags & ISO3166-2 region codes."""
+    if sector not in OSM_TAGS: raise ValueError('Unsupported sector')
+    if region not in OSM_REGIONS: raise ValueError('Unsupported region')
+    if type(count) is not int or not 1<=count<=20: raise ValueError('Invalid limit')
+    k,v=OSM_TAGS[sector]; iso=OSM_REGIONS[region]
+    return f'''[out:json][timeout:25];
+area["ISO3166-2"="{iso}"][admin_level="4"]->.a;
+(
+  node["{k}"="{v}"]["name"](area.a);
+  way["{k}"="{v}"]["name"](area.a);
+);
+out tags {count};'''
+
+def parse_overpass(payload,sector,count,region=REGION):
+    """Extract org-level metadata only; explicitly drops phone, email, and personal contact tags."""
+    results={}
+    for elem in payload.get('elements',[]):
+        etype=elem.get('type'); eid=elem.get('id')
+        if etype not in ('node','way','relation') or type(eid) is not int or eid<=0:
+            continue
+        tags=elem.get('tags') or {}
+        name=str(tags.get('name:en') or tags.get('name') or '').strip()
+        if not name or len(name)>160: continue
+        key=f'{etype}/{eid}'
+        url=f'https://www.openstreetmap.org/{key}'
+        parts=[f'OpenStreetMap label: {name}. Category: {SECTORS[sector][0]} in {region}.']
+        area=str(tags.get('addr:city') or tags.get('addr:district') or tags.get('addr:suburb') or '').strip()
+        if area and len(area)<=100:
+            parts.append(f'Area: {area}.')
+        website=str(tags.get('website') or tags.get('contact:website') or '').strip()
+        if website and len(website)<=200 and not any(ch.isspace() for ch in website):
+            try:
+                parsed=urlsplit(website)
+                if parsed.scheme in ('http','https') and parsed.hostname and parsed.username is None and parsed.password is None:
+                    parts.append('Listed website (not checked): '+website+'.')
+            except ValueError:
+                pass
+        results.setdefault(key,{'id':'osm:'+key,'name':name,'url':url,'evidence':' '.join(parts)})
+        if len(results)>=count: break
+    return list(results.values())
+
 def discover(campaign):
     if campaign['source']=='DEMO':
         return [{'id':i,'name':n,'url':'','evidence':e} for i,n,e in FIXTURES[campaign['sector']][:campaign['limit_count']]]
     region=campaign['region'] if campaign['region'] in REGIONS else REGION
+    if campaign['source']=='OVERPASS':
+        ql=make_overpass_query(campaign['sector'],campaign['limit_count'],region=region)
+        payload=request_json(OVERPASS,data=urlencode({'data':ql}).encode('utf-8'),
+            headers={'User-Agent':USER_AGENT,'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},timeout=35)
+        return parse_overpass(payload,campaign['sector'],campaign['limit_count'],region=region)
     keys=campaign.keys() if hasattr(campaign,'keys') else campaign
     offset=campaign['query_offset'] if 'query_offset' in keys else 0
     include_sub=bool(campaign['include_subclasses']) if 'include_subclasses' in keys else False
@@ -234,8 +303,9 @@ def finish_campaign(db,workspace,token,records,now,error=None):
         added=0
         if not error:
             for r in records[:c['limit_count']]:
+                src_label='Synthetic campaign' if c['source']=='DEMO' else ('OpenStreetMap' if c['source']=='OVERPASS' else 'Wikidata')
                 inserted=db.execute('INSERT OR IGNORE INTO lead(workspace,id,name,source,created_at) VALUES(?,?,?,?,?)',
-                    (workspace,r['id'],r['name'],'Synthetic campaign' if c['source']=='DEMO' else 'Wikidata',now)).rowcount
+                    (workspace,r['id'],r['name'],src_label,now)).rowcount
                 if not inserted: continue # Never overwrite a previously blocked or reviewed lead.
                 added+=1
                 db.execute('INSERT INTO research_input(workspace,lead_id,campaign_id,source_url,evidence,collected,profile,source) VALUES(?,?,?,?,?,?,?,?)',
@@ -249,17 +319,19 @@ def finish_campaign(db,workspace,token,records,now,error=None):
 
 def claim_research(db,workspace,source,now):
     # Retry only interrupted leases, not HTTP or model errors. Exhausted jobs end in review.
+    sources=_source_tuple(source)
+    ph=','.join('?'*len(sources))
     db.execute('BEGIN IMMEDIATE')
     try:
-        db.execute("""UPDATE job SET state='DONE',token=NULL,expires=NULL,result=? WHERE workspace=? AND kind='research' AND state='RUNNING' AND expires<=?
-          AND EXISTS(SELECT 1 FROM research_input i WHERE i.workspace=job.workspace AND i.lead_id=job.lead AND i.source=? AND i.attempts>=?)""",
-          (json.dumps({'status':'ERROR','message':'Retry limit reached after interruptions','sales_readiness':'UNKNOWN'}),workspace,now,source,MAX_ATTEMPTS))
-        row=db.execute("""UPDATE job SET state='RUNNING',token=?,expires=? WHERE rowid=(
+        db.execute(f"""UPDATE job SET state='DONE',token=NULL,expires=NULL,result=? WHERE workspace=? AND kind='research' AND state='RUNNING' AND expires<=?
+          AND EXISTS(SELECT 1 FROM research_input i WHERE i.workspace=job.workspace AND i.lead_id=job.lead AND i.source IN ({ph}) AND i.attempts>=?)""",
+          (json.dumps({'status':'ERROR','message':'Retry limit reached after interruptions','sales_readiness':'UNKNOWN'}),workspace,now,*sources,MAX_ATTEMPTS))
+        row=db.execute(f"""UPDATE job SET state='RUNNING',token=?,expires=? WHERE rowid=(
            SELECT j.rowid FROM job j JOIN research_input i ON i.workspace=j.workspace AND i.lead_id=j.lead
            JOIN lead l ON l.workspace=j.workspace AND l.id=j.lead
-           WHERE j.workspace=? AND j.kind='research' AND i.source=? AND i.attempts<? AND l.permission!='BLOCKED'
+           WHERE j.workspace=? AND j.kind='research' AND i.source IN ({ph}) AND i.attempts<? AND l.permission!='BLOCKED'
            AND (j.state='QUEUED' OR (j.state='RUNNING' AND j.expires<=?)) ORDER BY j.rowid LIMIT 1) RETURNING *""",
-           (uuid.uuid4().hex,now+LEASE,workspace,source,MAX_ATTEMPTS,now)).fetchone()
+           (uuid.uuid4().hex,now+LEASE,workspace,*sources,MAX_ATTEMPTS,now)).fetchone()
         result=None
         if row:
             db.execute('UPDATE research_input SET attempts=attempts+1 WHERE workspace=? AND lead_id=?',(workspace,row['lead']))
@@ -371,3 +443,136 @@ def ai_feedback(db,user,target_kind,target_id,rating,note=''):
         db.execute('INSERT INTO ai_feedback VALUES(?,?,?,?,?,?,?,?)',
             (user['workspace'],ident,target_kind,target_id.strip(),rating,note,user['id'],int(time.time())))
     return ident
+
+def fuzzy_org_matches(db,workspace,name,threshold=0.86):
+    """Advisory fuzzy org-name match using stdlib SequenceMatcher (flags duplicates & DNC records)."""
+    key=identity.normalize_org_name(name)
+    if len(key)<4: return [], []
+    dupes=[]; dnc=[]
+    for row in db.execute('SELECT name,permission FROM lead WHERE workspace=?',(workspace,)):
+        other=identity.normalize_org_name(row['name'])
+        if not other: continue
+        if other==key or difflib.SequenceMatcher(None,key,other).ratio()>=threshold:
+            if row['permission']=='BLOCKED': dnc.append(row['name'])
+            else: dupes.append(row['name'])
+    return dupes[:3], dnc[:3]
+
+def import_csv(db,user,csv_text,synthetic,source_ref,dry_run=True):
+    """Provenance-tagged org CSV import (max 100 rows). Ignores email/phone/contact columns."""
+    if user['role'] not in identity.MANAGERS: raise PermissionError()
+    if type(synthetic) is not bool or type(dry_run) is not bool: raise ValueError('Invalid import flags')
+    if not isinstance(csv_text,str) or not csv_text.strip() or len(csv_text)>60000:
+        raise ValueError('Provide CSV text (up to 60 KB).')
+    source_ref=clean_text(source_ref,250)
+    if not synthetic:
+        parsed=urlsplit(source_ref)
+        if parsed.scheme not in ('http','https') or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError('Provide a public provenance URL for organisation records.')
+    reader=csv.DictReader(io.StringIO(csv_text.strip()))
+    if not reader.fieldnames or 'name' not in [f.strip().lower() for f in reader.fieldnames if f]:
+        raise ValueError('CSV header must include a "name" column (optional: source_ref, note).')
+    rows=list(reader)
+    if not rows or len(rows)>100:
+        raise ValueError('Import between 1 and 100 rows per batch.')
+    ws=user['workspace']
+    existing=[(identity.normalize_org_name(r['name']),r['name'],r['permission']) for r in db.execute('SELECT name,permission FROM lead WHERE workspace=?',(ws,))]
+    seen=set(); will_add=[]; duplicates=[]; dnc_warnings=[]; errors=[]
+    for idx,raw in enumerate(rows,start=2):
+        norm_row={k.strip().lower():(v or '').strip() for k,v in raw.items() if k}
+        name=norm_row.get('name','')
+        if not name or len(name)>120:
+            errors.append(f'Row {idx}: invalid organisation name'); continue
+        nkey=identity.normalize_org_name(name)
+        if not nkey or nkey in seen:
+            duplicates.append({'row':idx,'name':name,'match':'duplicate inside CSV'}); continue
+        row_ref=norm_row.get('source_ref') or source_ref
+        if not synthetic:
+            pr=urlsplit(row_ref)
+            if pr.scheme not in ('http','https') or not pr.hostname or pr.username or pr.password:
+                errors.append(f'Row {idx}: invalid public source_ref URL'); continue
+        matched_dnc=[orig for ok,orig,perm in existing if perm=='BLOCKED' and ok and (ok==nkey or difflib.SequenceMatcher(None,nkey,ok).ratio()>=0.86)]
+        if matched_dnc:
+            dnc_warnings.append({'row':idx,'name':name,'match':matched_dnc[0]}); continue
+        matched_dup=[orig for ok,orig,perm in existing if perm!='BLOCKED' and ok and (ok==nkey or difflib.SequenceMatcher(None,nkey,ok).ratio()>=0.86)]
+        if matched_dup:
+            duplicates.append({'row':idx,'name':name,'match':matched_dup[0]}); continue
+        seen.add(nkey)
+        will_add.append({'name':name,'source_ref':row_ref[:250],'note':norm_row.get('note','')[:400]})
+    added=0
+    if not dry_run and will_add:
+        now=int(time.time()); src='Synthetic' if synthetic else 'CSV import'
+        with db:
+            for item in will_add:
+                lid=('demo:csv-' if synthetic else 'csv:')+uuid.uuid4().hex[:16]
+                db.execute('INSERT INTO lead(workspace,id,name,source,created_at) VALUES(?,?,?,?,?)',(ws,lid,item['name'],src,now))
+                added+=1
+            identity.audit(db,user,'CSV_IMPORTED',f'{added} organisation(s) from {source_ref}')
+    return {'dry_run':dry_run,'added':added,'will_add':len(will_add),'preview':will_add[:10],'duplicates':duplicates[:20],'dnc_warnings':dnc_warnings[:20],'errors':errors[:20]}
+
+class _TextExtractor(HTMLParser):
+    _SKIP={'script','style','noscript','svg','nav','footer','header'}
+    def __init__(self):
+        super().__init__(); self._depth=0; self.chunks=[]
+    def handle_starttag(self,tag,attrs):
+        if tag.lower() in self._SKIP: self._depth+=1
+    def handle_endtag(self,tag):
+        if tag.lower() in self._SKIP and self._depth>0: self._depth-=1
+    def handle_data(self,data):
+        if self._depth==0:
+            t=data.strip()
+            if t: self.chunks.append(t)
+
+def _check_public_host(url):
+    p=urlsplit(url)
+    if p.scheme not in ('http','https') or not p.hostname or p.username or p.password or p.fragment:
+        raise ValueError('Provide a valid public http(s) URL.')
+    if p.port not in (None,80,443):
+        raise ValueError('Only standard ports 80/443 are allowed.')
+    try:
+        infos=socket.getaddrinfo(p.hostname,p.port or (443 if p.scheme=='https' else 80),type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError('Hostname could not be resolved.') from exc
+    if not infos:
+        raise ValueError('Hostname resolved to no addresses.')
+    for info in infos:
+        ip=ipaddress.ip_address(info[4][0])
+        if not ip.is_global:
+            raise ValueError('Non-public or local network addresses are blocked.')
+    return p
+
+def _redact_contacts(text):
+    text=re.sub(r'[\w.+-]+@[\w.-]+\.[a-z]{2,}','[redacted-email]',text,flags=re.I)
+    text=re.sub(r'(?<!\w)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\w)','[redacted-phone]',text)
+    return text
+
+def fetch_public_text(url,*,check_robots=True,opener=None):
+    """Fetch a single operator-chosen public HTML page (SSRF-safe, robots.txt, PII-redacted)."""
+    p=_check_public_host(url)
+    op=opener or OPENER
+    if check_robots:
+        robots_url=f'{p.scheme}://{p.netloc}/robots.txt'
+        try:
+            with op.open(Request(robots_url,headers={'User-Agent':USER_AGENT}),timeout=8) as rr:
+                raw_robots=rr.read(65536).decode('utf-8',errors='ignore')
+        except HTTPError as exc:
+            if exc.code in (404,410): raw_robots=''
+            else: raise ValueError(f'robots.txt check returned HTTP {exc.code}; fetch refused.') from exc
+        except Exception as exc:
+            raise ValueError('Could not verify robots.txt; fetch refused.') from exc
+        if raw_robots:
+            rp=RobotFileParser(); rp.parse(raw_robots.splitlines())
+            if not rp.can_fetch('LeadProMax',url):
+                raise ValueError('Blocked by site robots.txt policy.')
+    with op.open(Request(url,headers={'User-Agent':USER_AGENT,'Accept':'text/html'}),timeout=10) as resp:
+        ctype=(resp.headers.get('Content-Type') or '').lower()
+        if 'text/html' not in ctype:
+            raise ValueError('Only text/html public pages are supported.')
+        raw=resp.read(200_001)
+        if len(raw)>200_000:
+            raw=raw[:200_000]
+    parser=_TextExtractor(); parser.feed(raw.decode('utf-8',errors='ignore'))
+    cleaned=' '.join(' '.join(parser.chunks).split())
+    cleaned=_redact_contacts(cleaned)[:1200]
+    if not cleaned:
+        raise ValueError('No readable public text extracted.')
+    return {'url':url,'excerpt':cleaned}

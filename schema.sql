@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS company_profile (
 CREATE TABLE IF NOT EXISTS campaign (
  workspace TEXT NOT NULL REFERENCES workspace(id), id TEXT NOT NULL,
  title TEXT NOT NULL, sector TEXT NOT NULL, region TEXT NOT NULL,
- source TEXT NOT NULL CHECK(source IN ('DEMO','WIKIDATA')),
+ source TEXT NOT NULL CHECK(source IN ('DEMO','WIKIDATA','OVERPASS')),
  limit_count INTEGER NOT NULL CHECK(limit_count BETWEEN 1 AND 20),
  profile TEXT NOT NULL, created INTEGER NOT NULL,
  state TEXT NOT NULL DEFAULT 'QUEUED' CHECK(state IN ('QUEUED','RUNNING','DONE','ERROR')),
@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS campaign (
 CREATE TABLE IF NOT EXISTS research_input (
  workspace TEXT NOT NULL, lead_id TEXT NOT NULL, campaign_id TEXT NOT NULL,
  source_url TEXT NOT NULL, evidence TEXT NOT NULL, collected INTEGER NOT NULL,
- profile TEXT NOT NULL, source TEXT NOT NULL CHECK(source IN ('DEMO','WIKIDATA')),
+ profile TEXT NOT NULL, source TEXT NOT NULL CHECK(source IN ('DEMO','WIKIDATA','OVERPASS')),
  attempts INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(workspace,lead_id),
  FOREIGN KEY(workspace,lead_id) REFERENCES lead(workspace,id),

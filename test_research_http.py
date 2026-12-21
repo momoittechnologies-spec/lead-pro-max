@@ -43,7 +43,7 @@ class ResearchHTTP(unittest.TestCase):
         st,_,hraw=self.req('/api/health')
         self.assertEqual(st,200)
         hdata=json.loads(hraw)
-        self.assertEqual((hdata['ok'],hdata['version'],hdata['outreach_enabled']),(True,'14.0',False))
+        self.assertEqual((hdata['ok'],hdata['version'],hdata['outreach_enabled']),(True,'17.0',False))
         self.assertNotIn('workspace',hdata)
         for asset in ('/ui/format.js','/ui/charts.js'):
             ast,ahdrs,_=self.req(asset)
@@ -327,6 +327,21 @@ class ResearchHTTP(unittest.TestCase):
             with urlopen(r,timeout=5) as x: st304=x.status
         except HTTPError as x: st304=x.code
         self.assertEqual(st304,304)
+        # Phase 17: CSV import dry-run/commit, role guard, and SSRF loopback rejection.
+        csv_body={'csv_text':'name,note,email\nPhase17 Clinic,Fictional row,drop@x.com\n','synthetic':True,'source_ref':'Fictional expo','dry_run':True}
+        st,_,raw=self.req('/api/import-csv',csv_body,c,csrf)
+        self.assertEqual((st,json.loads(raw)['will_add']),(200,1))
+        csv_body['dry_run']=False
+        st,_,raw=self.req('/api/import-csv',csv_body,c,csrf)
+        self.assertEqual((st,json.loads(raw)['added']),(200,1))
+        e3,ec3,_=self.login_with('exec1','reset-password-9999')
+        self.assertEqual(self.req('/api/import-csv',csv_body,e3,ec3)[0],403)
+        st,_,raw=self.req('/api/fetch-page-summary',{'url':'http://127.0.0.1:8765/'},c,csrf)
+        self.assertEqual(st,400)
+        self.assertIn('ports',json.loads(raw)['error'])
+        st,_,raw=self.req('/api/fetch-page-summary',{'url':'http://127.0.0.1/'},c,csrf)
+        self.assertEqual(st,400)
+        self.assertIn('Non-public',json.loads(raw)['error'])
 
     def login_with(self,user,password):
         status,headers,_=self.req('/api/login',{'username':user,'password':password})

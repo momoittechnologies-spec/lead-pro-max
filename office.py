@@ -53,6 +53,55 @@ def ensure_columns(db):
                 db.execute('DROP INDEX IF EXISTS one_active_handover')
                 db.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_active_handover ON sales_handover(workspace,lead_id) WHERE status IN ('PENDING','ACCEPTED') AND superseded_by_cycle=0")
 
+def migrate_overpass_source(db):
+    """Idempotently widen CHECK(source IN ('DEMO','WIKIDATA')) to include 'OVERPASS'."""
+    row = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='campaign'").fetchone()
+    if not row or "'OVERPASS'" in (row[0] or ''):
+        return
+    # Rebuild campaign & research_input preserving every existing row and FK.
+    db.execute('PRAGMA foreign_keys=OFF')
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        cols_c = [r[1] for r in db.execute('PRAGMA table_info(campaign)')]
+        c_list = ','.join(cols_c)
+        db.execute('''CREATE TABLE campaign_new (
+         workspace TEXT NOT NULL REFERENCES workspace(id), id TEXT NOT NULL,
+         title TEXT NOT NULL, sector TEXT NOT NULL, region TEXT NOT NULL,
+         source TEXT NOT NULL CHECK(source IN ('DEMO','WIKIDATA','OVERPASS')),
+         limit_count INTEGER NOT NULL CHECK(limit_count BETWEEN 1 AND 20),
+         profile TEXT NOT NULL, created INTEGER NOT NULL,
+         state TEXT NOT NULL DEFAULT 'QUEUED' CHECK(state IN ('QUEUED','RUNNING','DONE','ERROR')),
+         token TEXT, expires INTEGER, attempts INTEGER NOT NULL DEFAULT 0,
+         found INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL DEFAULT 0, message TEXT NOT NULL DEFAULT '',
+         query_offset INTEGER NOT NULL DEFAULT 0 CHECK(query_offset BETWEEN 0 AND 500),
+         include_subclasses INTEGER NOT NULL DEFAULT 0 CHECK(include_subclasses IN (0,1)),
+         PRIMARY KEY(workspace,id),
+         CHECK((state='RUNNING')=(token IS NOT NULL AND expires IS NOT NULL))
+        )''')
+        db.execute(f'INSERT INTO campaign_new({c_list}) SELECT {c_list} FROM campaign')
+        db.execute('DROP TABLE campaign')
+        db.execute('ALTER TABLE campaign_new RENAME TO campaign')
+        db.execute('CREATE INDEX IF NOT EXISTS campaign_queue_idx ON campaign(workspace,source,state)')
+
+        db.execute('''CREATE TABLE research_input_new (
+         workspace TEXT NOT NULL, lead_id TEXT NOT NULL, campaign_id TEXT NOT NULL,
+         source_url TEXT NOT NULL, evidence TEXT NOT NULL, collected INTEGER NOT NULL,
+         profile TEXT NOT NULL, source TEXT NOT NULL CHECK(source IN ('DEMO','WIKIDATA','OVERPASS')),
+         attempts INTEGER NOT NULL DEFAULT 0,
+         PRIMARY KEY(workspace,lead_id),
+         FOREIGN KEY(workspace,lead_id) REFERENCES lead(workspace,id),
+         FOREIGN KEY(workspace,campaign_id) REFERENCES campaign(workspace,id)
+        )''')
+        db.execute('INSERT INTO research_input_new SELECT workspace,lead_id,campaign_id,source_url,evidence,collected,profile,source,attempts FROM research_input')
+        db.execute('DROP TABLE research_input')
+        db.execute('ALTER TABLE research_input_new RENAME TO research_input')
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    finally:
+        db.execute('PRAGMA foreign_keys=ON')
+
 def connect(path):
     db = sqlite3.connect(path, timeout=10.0)
     db.row_factory = sqlite3.Row
@@ -63,6 +112,7 @@ def connect(path):
         db.execute("PRAGMA synchronous=FULL")
     db.executescript((ROOT / "schema.sql").read_text(encoding='utf-8'))
     ensure_columns(db)
+    migrate_overpass_source(db)
     return db
 
 def seed(db):
@@ -181,7 +231,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,payload,mime,extra_headers={'ETag':etag,'Cache-Control':'no-cache'})
             return self.respond(200,payload,mime)
         if self.path=='/api/health':
-            return self.respond(200,{'ok':True,'version':'14.0','outreach_enabled':False})
+            return self.respond(200,{'ok':True,'version':'17.0','outreach_enabled':False})
         try: path=urlsplit(self.path)
         except ValueError: return self.respond(400,{'error':'Invalid request path'})
         valid_sections={'/api/section/'+s for s in ('bootstrap','leads','research','qualification','workstation','email','sales','activity','team')}
@@ -284,7 +334,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.guard(True): return self.respond(403,{'error':'Forbidden'})
         try:
             n=int(self.headers.get('Content-Length','0'))
-            if not 0<n<=10000 or self.headers.get_content_type()!='application/json': raise ValueError('Invalid request.')
+            max_len=65536 if self.path=='/api/import-csv' else 10000
+            if not 0<n<=max_len or self.headers.get_content_type()!='application/json': raise ValueError('Invalid request.')
             data=json.loads(self.rfile.read(n),parse_constant=_reject_json_constant)
             if not isinstance(data,dict): raise ValueError('Invalid request.')
             with self.open_db() as db:
@@ -325,11 +376,18 @@ class Handler(BaseHTTPRequestHandler):
                 elif self.path=='/api/profile':
                     research.save_profile(db,user,data['company'],data['services'],data['ideal_client'])
                 elif self.path=='/api/campaign':
-                    if data.get('source')=='WIKIDATA' and data.get('approve_public_source') is not True: raise PermissionError()
+                    if data.get('source') in research.PUBLIC_SOURCES and data.get('approve_public_source') is not True: raise PermissionError()
                     research.create_campaign(db,user,data['title'],data['sector'],data['source'],data['limit_count'],
                         region=data.get('region',research.REGION),
                         query_offset=data.get('query_offset',0),
                         include_subclasses=bool(data.get('include_subclasses',False)))
+                elif self.path=='/api/import-csv':
+                    res=research.import_csv(db,user,data['csv_text'],data['synthetic'],data['source_ref'],bool(data.get('dry_run',True)))
+                    return self.respond(200,res)
+                elif self.path=='/api/fetch-page-summary':
+                    if user['role'] not in identity.MANAGERS|{'EXECUTIVE'}: raise PermissionError()
+                    res=research.fetch_public_text(data['url'])
+                    return self.respond(200,res)
                 elif self.path=='/api/research-retry':
                     research.retry_research(db,user,data['lead'])
                 elif self.path=='/api/manual-lead':

@@ -105,7 +105,7 @@ def snapshot(db, ws, source, days, now):
             elif j['state']=='RUNNING': research_counts['running']+=1
             elif inputs[lid]['attempts']<research.MAX_ATTEMPTS: research_counts['queued']+=1
             else: research_counts['exhausted']+=1
-    campaigns = [c for c in rows('campaign','source,state,expires') if c['source']==('DEMO' if source=='SYNTHETIC' else 'WIKIDATA')]
+    campaigns = [c for c in rows('campaign','source,state,expires') if (c['source']=='DEMO' if source=='SYNTHETIC' else c['source'] in research.PUBLIC_SOURCES)]
     campaign_states=Counter('EXPIRED' if c['state']=='RUNNING' and c['expires']<=now else c['state'] for c in campaigns)
     draft_expired = count(drafts.values(),lambda d:d['state']=='RUNNING' and d['expires']<=now)
     heartbeat = next(iter(rows('worker_heartbeat','mode,state,updated')),None)

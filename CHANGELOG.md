@@ -2,6 +2,12 @@
 
 All notable releases of **LEAD PRO MAX** by **MOMO IT TECHNOLOGIES**.
 
+## Phase 17 — 2026-12-21
+- **OpenStreetMap / Overpass discovery (`OVERPASS`):** Added fixed-endpoint ODbL Overpass QL connector (`overpass-api.de`) across `AP`, `TS`, `KA`, `TN`, and `MH` for hospitals, universities, and hotels. Extracts org-level metadata only and explicitly drops `phone`/`email`/`contact:email` tags. Includes idempotent SQLite table migration preserving existing rows and foreign keys.
+- **Provenance-tagged CSV importer (`POST /api/import-csv`):** Dry-run preview + commit import (up to 100 rows), ignores personal contact columns, runs `difflib` fuzzy deduplication, and blocks near-matches against sticky `DO_NOT_CONTACT` organisations.
+- **SSRF-safe single-page public text extractor (`POST /api/fetch-page-summary`):** Operator-initiated only (never bulk crawling). DNS-checks and blocks all non-global/loopback/metadata IPs, enforces `robots.txt` (fails closed), `NoRedirect` + `ProxyHandler({})`, 200 KB HTML limit, stdlib `HTMLParser`, and redacts emails/Indian phone numbers for human review & attestation.
+- **Health endpoint version:** Bumped `GET /api/health` to `17.0`.
+
 ## Phase 16 — 2026-12-21
 - **Silent background Windows operation:** Added `redirect_if_windowless()` (`office.py`, reused by `bridge.py`) so `pythonw.exe` writes line-buffered UTF-8 logs to `.data/logs/portal.log` and `.data/logs/bridge.log` (with 5 MB rotation) and fails cleanly if no initial CEO password exists.
 - **Task Scheduler suite:** Upgraded `Install-Office-Schedule.ps1` to register both **LEAD PRO MAX Portal** and **LEAD PRO MAX Office Connect** silently via `pythonw.exe` (limited user privilege, no admin needed). Added `Status-Office.ps1` and `Stop-Office.ps1` (supports `-Disable`).
