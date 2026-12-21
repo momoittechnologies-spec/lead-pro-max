@@ -81,14 +81,25 @@ def stage_restore(source,destination):
         raise ValueError('Restore to a new staging file, never directly to the running office database')
     return copy_db(source,destination,restore=True)
 
+def verify_file(path):
+    """Read-only integrity, foreign-key and schema verification of a backup file."""
+    with closing(readonly(path)) as db:
+        verify(db)
+        tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        return {'ok':True,'tables':len(tables),'leads':db.execute('SELECT count(*) FROM lead').fetchone()[0]}
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest='action',required=True)
     create_cmd=sub.add_parser('create');create_cmd.add_argument('--directory',type=Path,default=DEFAULT_DIR);create_cmd.add_argument('--keep',type=int,default=7)
     restore_cmd=sub.add_parser('stage-restore');restore_cmd.add_argument('backup',type=Path);restore_cmd.add_argument('destination',type=Path)
+    verify_cmd=sub.add_parser('verify');verify_cmd.add_argument('backup',type=Path)
     args=parser.parse_args()
     if args.action=='create':
         print('Verified backup:',create(directory=args.directory,keep=args.keep))
+    elif args.action=='verify':
+        info=verify_file(args.backup)
+        print(f"Verified OK: {info['tables']} tables, {info['leads']} lead records")
     else:
         print('Verified restore staging file:',stage_restore(args.backup,args.destination))
         print('Original database untouched. Stop every office process and reconcile cloud requests before manually switching databases.')

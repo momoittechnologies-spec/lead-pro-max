@@ -163,6 +163,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_response(304); self.send_header('ETag',etag); self.send_header('Cache-Control','no-cache'); self.end_headers(); return
                 return self.respond(200,payload,mime,extra_headers={'ETag':etag,'Cache-Control':'no-cache'})
             return self.respond(200,payload,mime)
+        if self.path=='/api/health':
+            return self.respond(200,{'ok':True,'version':'13.0','outreach_enabled':False})
         try: path=urlsplit(self.path)
         except ValueError: return self.respond(400,{'error':'Invalid request path'})
         valid_sections={'/api/section/'+s for s in ('bootstrap','leads','research','qualification','workstation','email','sales','activity','team')}

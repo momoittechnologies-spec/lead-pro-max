@@ -1,6 +1,11 @@
 # LEAD PRO MAX · MOMO IT TECHNOLOGIES
 
-Phase 9 Office Connect infrastructure, CEO command centre, local sales closing, email intelligence, marketing workstation, qualification and research pilot. No paid API or package installation needed. The office portal remains a localhost development environment, not a production service.
+[![CI (Offline Checks)](https://github.com/momoittechnologies-spec/lead-pro-max/actions/workflows/ci.yml/badge.svg)](https://github.com/momoittechnologies-spec/lead-pro-max/actions/workflows/ci.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Outreach: Disabled](https://img.shields.io/badge/Automated_Outreach-Disabled-00897f.svg)](#boundaries)
+[![Local AI: Ollama Qwen3:4b](https://img.shields.io/badge/Local_AI-Ollama_Qwen3%3A4b-2449e8.svg)](#local-qwen-and-live-source-pilot-optional)
+
+Enterprise-grade, human-in-the-loop virtual sales office through **Phase 13**: Office Connect control plane, CEO command centre, local sales closing, email intelligence, daily marketing workstation, evidence-based qualification, multi-region AI research pilot, and repeat-opportunity renewal cycles. **Zero paid APIs, zero external runtime packages (Python stdlib), zero AI voice agents, and zero automated outreach.** The office portal remains a localhost operational workspace, not an internet-facing public SaaS server. Source code is published under [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE) and [SECURITY.md](SECURITY.md)); private `.data/`, databases, backups, and deployment configs remain strictly local and excluded by `.gitignore`.
 
 ## Start on Windows
 

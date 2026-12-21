@@ -106,6 +106,8 @@ class Infrastructure(unittest.TestCase):
         first=backup.create(self.path,directory,keep=1)
         second=backup.create(self.path,directory,keep=1)
         self.assertFalse(first.exists());self.assertTrue(second.exists())
+        vinfo=backup.verify_file(second)
+        self.assertTrue(vinfo['ok']);self.assertGreaterEqual(vinfo['leads'],3)
         # Original data remains accessible, and restore creates a separate verified file.
         staged=self.root/'restored.sqlite'
         backup.stage_restore(second,staged)

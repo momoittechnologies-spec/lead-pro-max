@@ -159,6 +159,14 @@ async function handle(req,env){
   const sql=path==='/api/retry'?"UPDATE relay_request SET state='QUEUED',attempts=0,updated=? WHERE id=? AND state='REVIEW_REQUIRED' RETURNING id":"UPDATE relay_request SET state='CANCELLED',updated=? WHERE id=? AND state='QUEUED' AND ever_claimed=0 RETURNING id";
   return await q(env,sql,now,data.id).first()?response({ok:true}):fail(409,'Request is not eligible');
  }
+ if(path==='/api/archive-requests'){
+  if(!exact(data,[]))throw new BadRequest();
+  // Safe compaction: remove only CANCELLED rows older than 30 days. Never delete IMPORTED deduplication IDs.
+  const cutoff=now-30*86400;
+  const res=await q(env,"DELETE FROM relay_request WHERE state='CANCELLED' AND ever_claimed=0 AND updated<?",cutoff).run();
+  const pruned=res?.meta?.changes ?? res?.changes ?? 0;
+  return response({ok:true,pruned});
+ }
  return fail(404,'Not found');
 }
 export default {async fetch(req,env){try{return await handle(req,env)}catch(e){if(e instanceof BadRequest)return fail(400,'Invalid request');const u=new URL(req.url);console.error(JSON.stringify({event:'relay_error',method:req.method,path:u.pathname,error:e?.name||'Error'}));return fail(503,'Relay unavailable; retry later')}}};

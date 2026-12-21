@@ -4,7 +4,7 @@
 
 ## 0. Prepare on the office PC
 
-- Use the latest private repository **main** branch. Preserve your existing private `.data` directory; never upload it to GitHub. Stop all local workers before updating.
+- Use the latest repository **main** branch (`momoittechnologies-spec/lead-pro-max`). Preserve your existing private `.data` directory; never upload it to GitHub. Stop all local workers before updating.
 - Python 3.11+ and Git already exist on the office PC. Ensure Node.js/npm (a supported release for Wrangler 4) are installed if you plan to deploy from this PC. Use your company's existing Cloudflare account, on the Workers Free plan. Do not upgrade to paid services or reuse the older validation Worker/D1.
 - Start `Start.cmd` once, sign in locally, and confirm the office is operational. Run `Start-Backup.cmd` to create a pre-deployment backup.
 - The relay is optional. The current local office still operates without Cloudflare or an internet connection (except its existing approved public-source discovery), and no cloud account is required for local simulation.

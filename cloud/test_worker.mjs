@@ -125,6 +125,11 @@ test('five pending requests maximum and session expiry',async t=>{
  const f=fixture(t);const h=await f.login();
  for(let i=0;i<5;i++)assert.equal((await f.browser('request',{...request,id:String(i).repeat(32)},h)).status,201);
  assert.equal((await f.browser('request',{...request,id:'9'.repeat(32)},h)).status,409);
- f.advance(28801);
+ // Safe compaction removes only CANCELLED rows older than 30 days.
+ assert.equal((await f.browser('cancel',{id:'0'.repeat(32)},h)).status,200);
+ assert.equal((await f.browser('archive-requests',{},h)).data.pruned,0);
+ f.advance(31*86400);
  assert.equal((await f.call('/api/office',{headers:h})).status,401);
+ const hFresh=await f.login();
+ assert.equal((await f.browser('archive-requests',{},hFresh)).data.pruned,1);
 });

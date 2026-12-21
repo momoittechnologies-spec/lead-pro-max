@@ -1,0 +1,15 @@
+LEAD PRO MAX
+Copyright 2026 MOMO IT TECHNOLOGIES (https://www.momoittechnologies.com)
+
+This product includes software developed by MOMO IT TECHNOLOGIES.
+
+Trademark notice:
+"LEAD PRO MAX", "MOMO IT TECHNOLOGIES", and the repository logo (logo.png)
+are trademarks and brand assets of MOMO IT TECHNOLOGIES. The Apache License 2.0
+does not grant permission to use these trademarks or logos except as required
+for reasonable and customary use in describing the origin of the Work.
+
+Safety & operational notice:
+AI voice agents and automated external outreach are disabled by design.
+Private office data (.data/, SQLite databases, backups, and deployment secrets)
+are excluded from this repository and must never be committed or published.

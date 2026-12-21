@@ -39,6 +39,12 @@ class ResearchHTTP(unittest.TestCase):
         self.assertEqual(status,200)
         return cookie,json.loads(data)['user']['csrf'],json.loads(data)
     def test_command_centre_http_access_and_filters(self):
+        # Minimal unauthenticated loopback liveness check leaks no workspace data.
+        st,_,hraw=self.req('/api/health')
+        self.assertEqual(st,200)
+        hdata=json.loads(hraw)
+        self.assertEqual((hdata['ok'],hdata['outreach_enabled']),(True,False))
+        self.assertNotIn('workspace',hdata)
         endpoint='/api/command-centre'
         self.assertEqual(self.req(endpoint)[0],401)
         cookie,csrf,_=self.login('ceo')
