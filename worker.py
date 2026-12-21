@@ -6,7 +6,7 @@ import argparse, time, json, sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from office import connect, ROOT
+from office import connect, redirect_if_windowless, ROOT
 import research
 import emaildesk
 from processlock import worker_lock
@@ -205,6 +205,7 @@ def main():
         raise SystemExit(diagnose(check_live=args.check_live,check_overpass=args.check_overpass))
     if args.smoke_ai:
         raise SystemExit(smoke_ai())
+    redirect_if_windowless('worker.log')
     if args.mode=='live' and args.after_hours_demo: parser.error('Live mode must follow office hours')
     path=ROOT/'.data'/'demo.sqlite'
     if not path.exists(): parser.error('Start the office portal first.')

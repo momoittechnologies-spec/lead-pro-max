@@ -1,5 +1,9 @@
 # Registers silent background tasks (pythonw.exe, no console windows) for the current Windows user.
 # Does not wake a powered-off computer or require administrator rights.
+param(
+  [switch]$IncludeWorker,
+  [ValidateSet('demo','local-ai','live')][string]$WorkerMode = 'live'
+)
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PythonExe = (Get-Command python.exe -ErrorAction Stop).Source
@@ -32,10 +36,23 @@ if (Test-Path $BridgeConfig) {
   Write-Host "Skipped '$BridgeTask' (.data\bridge.json not configured; portal runs standalone)."
 }
 
+$WorkerTask = "LEAD PRO MAX AI Worker"
+if ($IncludeWorker) {
+  $WorkerAction = New-ScheduledTaskAction -Execute $PythonW -Argument ('"' + (Join-Path $Root 'worker.py') + '" --mode ' + $WorkerMode) -WorkingDirectory $Root
+  $WorkerTriggers = @((New-ScheduledTaskTrigger -AtLogOn -User $User), (New-ScheduledTaskTrigger -Daily -At 9am))
+  Register-ScheduledTask -TaskName $WorkerTask -Action $WorkerAction -Trigger $WorkerTriggers -Principal $Principal -Settings $Settings -Description "Silent local AI worker (--mode $WorkerMode); IST office hours enforced in Python (logs in .data\logs\worker.log)." -Force | Out-Null
+  Write-Host "Registered '$WorkerTask' (silent background, mode=$WorkerMode via $(Split-Path -Leaf $PythonW))."
+} else {
+  Write-Host "Tip: pass -IncludeWorker (and optional -WorkerMode demo|local-ai|live) to also schedule '$WorkerTask'."
+}
+
 Write-Host ""
 Write-Host "Close any old cmd windows running Start.cmd / Start-Connected-Office.cmd, then run:"
 Write-Host "  Start-ScheduledTask -TaskName '$PortalTask'"
 if (Test-Path $BridgeConfig) { Write-Host "  Start-ScheduledTask -TaskName '$BridgeTask'" }
+if ($IncludeWorker) { Write-Host "  Start-ScheduledTask -TaskName '$WorkerTask'" }
 Write-Host "Check status: .\Status-Office.ps1"
 Write-Host "Stop cleanly: .\Stop-Office.ps1"
-Write-Host "Remove tasks: Unregister-ScheduledTask -TaskName '$PortalTask','$BridgeTask' -Confirm:`$false"
+$RemoveList = @("'$PortalTask'", "'$BridgeTask'")
+if ($IncludeWorker) { $RemoveList += "'$WorkerTask'" }
+Write-Host ("Remove tasks: Unregister-ScheduledTask -TaskName {0} -Confirm:`$false" -f ($RemoveList -join ','))

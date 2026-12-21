@@ -2,6 +2,13 @@
 
 All notable releases of **LEAD PRO MAX** by **MOMO IT TECHNOLOGIES**.
 
+## Phase 20 (`v20.0.0`) — 2026-12-21
+- **Silent AI worker scheduling & ops hardening:** Updated `worker.py` to call `redirect_if_windowless('worker.log')` (after `--diagnose`/`--smoke-ai` early exits so terminal diagnostics remain on stdout). Added optional `-IncludeWorker` and `-WorkerMode demo|local-ai|live` (default `live`) parameters to `Install-Office-Schedule.ps1` to register a third silent `pythonw.exe` task (**LEAD PRO MAX AI Worker**), keeping the default 2-task install with a tip when omitted. Updated `Status-Office.ps1` (`LEAD PRO MAX AI Worker` + `worker.log`), `Stop-Office.ps1` (stops task and matching `worker.py` processes), and `Verify-All.ps1` (`node --check cloud/ui.mjs`).
+- **Curated discovery expansion (`research.py`):** Expanded from 3 to **5 curated sectors** by adding `PHARMACY` (`Pharmacies`, `wd:Q13107184`, OSM `amenity=pharmacy`) and `BANKING` (`Banks`, `wd:Q22687`, OSM `amenity=bank`), each with 20 fictional fixtures. Expanded from 5 states / 16 cities to **7 states / 22 curated city bounding boxes** by adding `Kerala` (`IN-KL`, `wd:Q1186`: `Kochi`, `Thiruvananthapuram`, `Kozhikode`) and `Gujarat` (`IN-GJ`, `wd:Q1061`: `Ahmedabad`, `Surat`, `Vadodara`).
+- **Read-only duplicate-name review queue (`GET /api/duplicates`):** Added manager-only `research.duplicate_candidates(db, user, threshold=0.86, limit=50)` (uses `identity.normalize_org_name` + `difflib.SequenceMatcher`, never merges/deletes leads). Exposed `GET /api/duplicates` and added the **Review duplicates** button (`#review-dupes-btn`) in `#board` opening a modal with `DNC conflict` and `Cross-source` badges, similarity %, and Qualification dossier links whose `← Back` action returns to the duplicates list.
+- **Health endpoint version:** Bumped `GET /api/health` to `20.0`.
+- **Tests:** Added `test_worker_redirects_windowless_and_cloud_ui_syntax` (`test_infrastructure.py`), `test_phase20_sectors_regions_and_duplicate_candidates` (`test_research.py`), and `test_phase20_duplicates_http` (`test_research_http.py`); updated health assertions to `20.0`.
+
 ## Phase 19 — 2026-12-21
 - **Campaign retry (`POST /api/campaign-retry`):** Added manager-only **Retry campaign** button on errored discovery campaigns (`research.retry_campaign()`), respecting the single-pending-per-source guard and recording an immutable `CAMPAIGN_REQUEUED` audit entry.
 - **Overpass diagnostics & transient error guidance:** Added `python worker.py --diagnose --check-overpass` (minimal 1-result Vijayawada bbox probe) and classified `HTTP 502`/`503`/`504` as `UPSTREAM_GATEWAY` with actionable retry/bbox guidance.

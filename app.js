@@ -11,7 +11,7 @@ function signIn(){
  if($('modal').open)$('modal').close();
  for(const id of ['metrics','recent','history','columns','members','services','campaigns','qual-summary','rubric-weights','qual-cards','fields','work-metrics','work-calendar','work-assignments','work-tasks','work-team','work-interactions','email-metrics','email-campaigns','email-drafts','email-reply-stats','sales-metrics','sales-incoming','sales-board','sales-meetings','sales-team'])$(id).replaceChildren();
  for(const id of ['who','welcome','notice','company-name','ideal-client','worker-detail','worker-sidebar','rubric-version','rubric-threshold','modal-title','form-error','work-date-filter'])$(id).textContent='';
- $('search').value='';$('board-source-filter').value='ALL';$('qual-search').value='';$('qual-source-filter').value='ALL';$('qual-filter').value='ALL';$('work-search').value='';$('work-filter').value='ALL';$('email-search').value='';$('email-state-filter').value='ALL';$('activity-search').value='';$('sales-source-filter').value='ALL';$('sales-stage-filter').value='ALL';$('password-banner').hidden=true;$('email-campaign-filter').replaceChildren(new Option('All campaigns','ALL'));$('office').hidden=true;$('login').hidden=false;$('login-form').reset()
+ $('search').value='';$('board-source-filter').value='ALL';$('review-dupes-btn').hidden=true;$('qual-search').value='';$('qual-source-filter').value='ALL';$('qual-filter').value='ALL';$('work-search').value='';$('work-filter').value='ALL';$('email-search').value='';$('email-state-filter').value='ALL';$('activity-search').value='';$('sales-source-filter').value='ALL';$('sales-stage-filter').value='ALL';$('password-banner').hidden=true;$('email-campaign-filter').replaceChildren(new Option('All campaigns','ALL'));$('office').hidden=true;$('login').hidden=false;$('login-form').reset()
 }
 async function refresh(){try{const first=!state;state=await api('office');if(first){const h=location.hash.replace(/^#\/?/,'');if(['command','overview','research','board','qualification','workstation','email','sales','team','activity'].includes(h))view=h;else if(state.user.role==='CEO')view='command'}$('office').hidden=false;$('login').hidden=true;render()}catch(e){if(e.status===401)signIn();else $('notice').textContent=e.message}}
 $('login-form').addEventListener('submit',async e=>{e.preventDefault();$('login-error').textContent='';try{await api('login',Object.fromEntries(new FormData(e.target)));e.target.reset();await refresh()}catch(err){$('login-error').textContent=err.message}});
@@ -30,7 +30,7 @@ function renderActivity(){if(!state)return;const term=($('activity-search').valu
 $('activity-search').oninput=renderActivity;
 function events(root,items,emptyMsg='No activity recorded yet.'){root.replaceChildren();if(!items.length)root.append(el('p',emptyMsg,'empty'));for(const a of items){const d=el('div',undefined,'event');d.append(el('strong',a.event.replaceAll('_',' ')),el('p',a.detail),el('small',a.actor+' · '+istStamp(a.created)));root.append(d)}}
 $('search').oninput=renderBoard;$('board-source-filter').onchange=renderBoard;
-function renderBoard(){if(!state)return;const {user,leads}=state;$('columns').replaceChildren();const term=$('search').value.toLowerCase(),src=$('board-source-filter').value;for(const [stage,label] of [['RESEARCH','Research'],['REVIEW','Human review'],['HANDOVER','Handover']]){const items=leads.filter(l=>l.stage===stage&&l.name.toLowerCase().includes(term)&&(src==='ALL'||l.source.includes(src)));const col=el('div',undefined,'column');const head=el('h3',label);head.append(el('span',items.length,'count'));col.append(head);if(!items.length)col.append(el('p','No organisations here.','empty'));for(const l of items){const qitem=state.qualification.items[l.id];const c=el('article',undefined,'card');const tags=el('div',undefined,'service-tags');tags.append(el('span',qualLabel(qitem?.status),qualClass(qitem?.status)));if(qitem?.dnc_name_match)tags.append(el('span','Possible DNC match','tag warn'));c.append(tags,el('h3',l.name),el('p','Source: '+l.source+' · '+(state.reports?.[l.id]?.state||'No evidence queued')),el('p',qitem?.handover?'Sales: '+qitem.handover.sales_name:l.assigned_to?'Assigned to '+l.assigned_to+' · Due '+l.due:'Unassigned'));if(l.reason)c.append(el('p',l.reason));if(state.reports?.[l.id]){const b=el('button','View research dossier');b.className='dossier-button';b.onclick=()=>dossier(l);c.append(b)}if(l.permission!=='BLOCKED'&&l.stage!=='HANDOVER'&&managers.includes(user.role)){const b=el('button','Assign executive');b.onclick=()=>assignment(l);c.append(b)}if(l.permission!=='BLOCKED'&&l.stage!=='HANDOVER'&&(managers.includes(user.role)||user.role==='EXECUTIVE')){const b=el('button','Add research note');b.onclick=()=>review(l);c.append(b)}const q=el('button','Qualification dossier');q.onclick=()=>qualificationDossier(l);c.append(q);col.append(c)}$('columns').append(col)}}
+function renderBoard(){if(!state)return;const {user,leads}=state;$('review-dupes-btn').hidden=!managers.includes(user.role);$('columns').replaceChildren();const term=$('search').value.toLowerCase(),src=$('board-source-filter').value;for(const [stage,label] of [['RESEARCH','Research'],['REVIEW','Human review'],['HANDOVER','Handover']]){const items=leads.filter(l=>l.stage===stage&&l.name.toLowerCase().includes(term)&&(src==='ALL'||l.source.includes(src)));const col=el('div',undefined,'column');const head=el('h3',label);head.append(el('span',items.length,'count'));col.append(head);if(!items.length)col.append(el('p','No organisations here.','empty'));for(const l of items){const qitem=state.qualification.items[l.id];const c=el('article',undefined,'card');const tags=el('div',undefined,'service-tags');tags.append(el('span',qualLabel(qitem?.status),qualClass(qitem?.status)));if(qitem?.dnc_name_match)tags.append(el('span','Possible DNC match','tag warn'));c.append(tags,el('h3',l.name),el('p','Source: '+l.source+' · '+(state.reports?.[l.id]?.state||'No evidence queued')),el('p',qitem?.handover?'Sales: '+qitem.handover.sales_name:l.assigned_to?'Assigned to '+l.assigned_to+' · Due '+l.due:'Unassigned'));if(l.reason)c.append(el('p',l.reason));if(state.reports?.[l.id]){const b=el('button','View research dossier');b.className='dossier-button';b.onclick=()=>dossier(l);c.append(b)}if(l.permission!=='BLOCKED'&&l.stage!=='HANDOVER'&&managers.includes(user.role)){const b=el('button','Assign executive');b.onclick=()=>assignment(l);c.append(b)}if(l.permission!=='BLOCKED'&&l.stage!=='HANDOVER'&&(managers.includes(user.role)||user.role==='EXECUTIVE')){const b=el('button','Add research note');b.onclick=()=>review(l);c.append(b)}const q=el('button','Qualification dossier');q.onclick=()=>qualificationDossier(l);c.append(q);col.append(c)}$('columns').append(col)}}
 function renderTeam(){const {user,team}=state;$('members').replaceChildren();$('add-member').hidden=!['CEO','HR'].includes(user.role);$('workspace-policy-btn').hidden=user.role!=='CEO';for(const m of team){const c=el('article',undefined,'person');c.append(el('div',m.name.slice(0,2).toUpperCase(),'avatar'),el('h3',m.name),el('p',roles[m.role]+' · '+m.username),el('span',(m.active?'Active':'Inactive')+(m.active_sessions?' · '+m.active_sessions+' session(s)':''),'tag'));if(m.must_change_password)c.append(el('small','Password change required','muted'));if(['CEO','HR'].includes(user.role)&&m.role!=='CEO'&&!(user.role==='HR'&&m.role==='HR')){const b=el('button',m.active?'Deactivate':'Reactivate');b.onclick=()=>{const impact=m.active?['Impact: revokes '+m.active_sessions+' active session(s), removes '+state.leads.filter(l=>l.member_id===m.id).length+' active lead assignment(s), cancels incomplete tasks/drafts, and returns unclosed sales handovers.']:['Restores login access. Assignments must be reassigned manually.'];openForm(b.textContent+' '+m.name,[el('p',impact[0])],async()=>api('member-active',{member:m.id,active:!m.active}))};c.append(b)}if(user.role==='CEO'&&m.role!=='CEO'){const reset=button('Reset password',()=>openForm('Reset password · '+m.name,[el('p','All active sessions for this member will be revoked and they will be flagged to change password.'),field('new_password','Temporary password (12–128 chars)','password')],d=>api('reset-password',{member:m.id,new_password:d.new_password})));const revoke=button('Revoke sessions',()=>openForm('Revoke sessions · '+m.name,[el('p','Immediately signs out '+m.name+' from all browsers.')],()=>api('session-revoke',{member:m.id})));c.append(reset,revoke)}$('members').append(c)}}
 $('workspace-policy-btn').onclick=()=>{const wp=state.workspace_policy||{require_two_person:false,idle_timeout:7200};const two=field('require_two_person','Two-person approval on ORG records','select',[['no','Off — single operator allowed'],['yes','On — preparer cannot self-approve']]);two.querySelector('select').value=wp.require_two_person?'yes':'no';const idle=field('idle_timeout','Idle session timeout (seconds, 300–28800)','number');const n=idle.querySelector('input');n.min=300;n.max=28800;n.value=wp.idle_timeout;openForm('Workspace security policy',[two,idle],d=>api('workspace-policy',{require_two_person:d.require_two_person==='yes',idle_timeout:Number(d.idle_timeout)}))};
 $('change-password').onclick=()=>openForm('Change your password',[el('p','Other browser sessions for your account will be revoked when you save a new password.'),field('current_password','Current password','password'),field('new_password','New password (12–128 chars)','password'),button('Sign out other devices now',async()=>{try{await api('session-revoke',{});showNotice('Other browser sessions signed out.');$('modal').close();await refresh()}catch(e){$('form-error').textContent=e.message}})],d=>api('change-password',d));
@@ -82,6 +82,42 @@ function openCsvImport(draft={}){
  });
 }
 $('import-csv-btn').onclick=()=>openCsvImport();
+async function openDuplicates(){
+ if(!managers.includes(state?.user.role))return;
+ try{
+  const res=await api('duplicates'),pairs=res.pairs||[],nodes=[];
+  if(!$('modal').open)lastFocus=document.activeElement;
+  if(!pairs.length){
+   nodes.push(el('p','No near-duplicate organisation names detected in this workspace.','empty'));
+  }else{
+   const conflicts=pairs.filter(p=>p.dnc_conflict).length;
+   const summary=el('div',undefined,'csv-preview-summary');
+   summary.append(el('span',pairs.length+' candidate pair'+(pairs.length===1?'':'s'),'tag'));
+   if(conflicts)summary.append(el('span',conflicts+' DNC conflict'+(conflicts===1?'':'s'),'tag blocked'));
+   nodes.push(el('p','Read-only review queue. No records are merged or deleted automatically. DNC conflicts appear first.'),summary);
+   const list=el('div',undefined,'dupe-list');
+   for(const p of pairs){
+    const card=el('div',undefined,'dupe-pair'+(p.dnc_conflict?' conflict':''));
+    const tags=el('div',undefined,'service-tags');
+    if(p.dnc_conflict)tags.append(el('span','DNC conflict','tag blocked'));
+    if(p.cross_source)tags.append(el('span','Cross-source','tag cross-source'));
+    tags.append(el('span',Math.round(p.ratio*100)+'% similar','tag warn'));
+    const sides=el('div',undefined,'dupe-sides');
+    const mkSide=(name,source,perm)=>{const s=el('div',undefined,'dupe-side');s.append(el('strong',name),el('small',source));if(perm==='BLOCKED')s.append(el('span','Do not contact','tag blocked'));return s};
+    sides.append(mkSide(p.a_name,p.a_source,p.a_permission),mkSide(p.b_name,p.b_source,p.b_permission));
+    const actions=el('div',undefined,'dossier-actions');
+    const openLead=id=>{const lead=state.leads.find(x=>x.id===id);if(lead)qualificationDossier(lead,openDuplicates)};
+    actions.append(button('Dossier: '+p.a_name,()=>openLead(p.a_id)),button('Dossier: '+p.b_name,()=>openLead(p.b_id)));
+    card.append(tags,sides,actions);list.append(card);
+   }
+   nodes.push(list);
+  }
+  submitAction=null;modalBackFn=null;$('modal-back').hidden=true;$('save-action').hidden=true;
+  $('modal-title').textContent='Duplicate-name review queue';$('fields').replaceChildren(...nodes);$('form-error').textContent='';
+  if(!$('modal').open)$('modal').showModal();
+ }catch(err){if(err.status===401)signIn();else showNotice(err.message,true)}
+}
+$('review-dupes-btn').onclick=openDuplicates;
 function field(name,label,type='text',options){const l=el('label',label);let input;if(options){input=el('select');for(const [value,text] of options){const o=el('option',text);o.value=value;input.append(o)}}else if(type==='textarea')input=el('textarea');else{input=el('input');input.type=type}input.name=name;input.required=true;if(name==='password'){input.minLength=12;input.maxLength=128;input.autocomplete='new-password'}if(name==='due'&&type==='date'){input.min=state?.workstation?.today||new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}l.append(input);return l}
 function openForm(title,fields,action,backFn=null){if(!$('modal').open)lastFocus=document.activeElement;modalBackFn=backFn;$('modal-back').hidden=!backFn;$('save-action').hidden=false;$('modal-title').textContent=title;$('fields').replaceChildren(...fields);$('form-error').textContent='';submitAction=action;if(!$('modal').open)$('modal').showModal()}
 $('modal-back').onclick=()=>{if(modalBackFn){const fn=modalBackFn;modalBackFn=null;$('modal-back').hidden=true;fn()}};
@@ -214,9 +250,10 @@ $('edit-rubric').onclick=()=>{
  fields.push(threshold,el('p','Weights must total 100. Existing unhanded reviews need reapproval after a change.'));
  openForm('Configure qualification rubric',fields,d=>{const weights=Object.fromEntries(Object.keys(q.criteria).map(k=>[k,Number(d[k])]));if(Object.values(weights).reduce((a,b)=>a+b,0)!==100)throw Error('Weights must total 100.');return api('qualification-policy',{weights,threshold:Number(d.threshold)})})
 };
-function qualificationDossier(l){
+function qualificationDossier(l,backFn=null){
  const q=state.qualification,i=q.items[l.id],nodes=[];if(!i)return;
- submitAction=null;
+ if(!$('modal').open)lastFocus=document.activeElement;
+ submitAction=null;modalBackFn=backFn;$('modal-back').hidden=!backFn;
  nodes.push(el('span',qualLabel(i.status),qualClass(i.status)),scoreView(i));
  if(i.synthetic)nodes.push(el('p','Fictional lead · internal simulation only.','muted'));
  if(i.dnc_name_match)nodes.push(el('span','Advisory: name matches a Do-Not-Contact record — verify before outreach','tag warn'));
@@ -230,17 +267,17 @@ function qualificationDossier(l){
  const actions=el('div',undefined,'dossier-actions');const manager=managers.includes(state.user.role);
  if(l.permission!=='BLOCKED'){
    if(!i.handover&&(manager||state.user.role==='EXECUTIVE')){
-     actions.append(button('Add evidence',()=>addEvidence(l,false,()=>qualificationDossier(l))));
-     if(manager)actions.append(button('Review and score',()=>qualify(l,()=>qualificationDossier(l)),'primary'));
+     actions.append(button('Add evidence',()=>addEvidence(l,false,()=>qualificationDossier(l,backFn))));
+     if(manager)actions.append(button('Review and score',()=>qualify(l,()=>qualificationDossier(l,backFn)),'primary'));
    }
-   if(i.status==='READY_FOR_HANDOVER'&&manager)actions.append(button('Approve handover',()=>handover(l,()=>qualificationDossier(l)),'primary'));
+   if(i.status==='READY_FOR_HANDOVER'&&manager)actions.append(button('Approve handover',()=>handover(l,()=>qualificationDossier(l,backFn)),'primary'));
    if(i.handover){
       const closedDeal=state.sales?.deals.some(d=>d.id===i.handover.id&&['WON','LOST'].includes(d.stage));
-      if(state.user.role==='SALES'&&i.handover.status==='PENDING')actions.append(button('Accept handover',()=>resolveHandover(l,'ACCEPT',()=>qualificationDossier(l)),'primary'));
-      if((manager||state.user.role==='SALES')&&!closedDeal)actions.append(button('Return for review',()=>resolveHandover(l,'RETURN',()=>qualificationDossier(l))));
-      if(closedDeal&&['CEO','HEAD'].includes(state.user.role))actions.append(button('Start new opportunity cycle',()=>openForm('New opportunity cycle · '+l.name,[el('p','Keeps the prior Won/Lost deal immutable in history and opens a fresh qualification cycle requiring updated evidence and explicit permission.'),field('reason','Renewal or repeat-opportunity reason','textarea')],d=>api('opportunity-reopen',{lead:l.id,reason:d.reason}),()=>qualificationDossier(l)),'primary'));
+      if(state.user.role==='SALES'&&i.handover.status==='PENDING')actions.append(button('Accept handover',()=>resolveHandover(l,'ACCEPT',()=>qualificationDossier(l,backFn)),'primary'));
+      if((manager||state.user.role==='SALES')&&!closedDeal)actions.append(button('Return for review',()=>resolveHandover(l,'RETURN',()=>qualificationDossier(l,backFn))));
+      if(closedDeal&&['CEO','HEAD'].includes(state.user.role))actions.append(button('Start new opportunity cycle',()=>openForm('New opportunity cycle · '+l.name,[el('p','Keeps the prior Won/Lost deal immutable in history and opens a fresh qualification cycle requiring updated evidence and explicit permission.'),field('reason','Renewal or repeat-opportunity reason','textarea')],d=>api('opportunity-reopen',{lead:l.id,reason:d.reason}),()=>qualificationDossier(l,backFn)),'primary'));
    }
-   actions.append(button('Record do-not-contact',()=>addEvidence(l,true,()=>qualificationDossier(l)),'danger'));
+   actions.append(button('Record do-not-contact',()=>addEvidence(l,true,()=>qualificationDossier(l,backFn)),'danger'));
  }
  nodes.push(actions);
  $('modal-title').textContent=l.name;$('fields').replaceChildren(...nodes);$('form-error').textContent='';$('save-action').hidden=true;if(!$('modal').open)$('modal').showModal()

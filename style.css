@@ -68,4 +68,14 @@ nav button.active .nav-ic{opacity:1}
 .csv-preview-group{border-top:1px solid var(--border);padding:12px 0}
 .csv-preview-group h3{font-size:13px;color:#304f84;margin-bottom:6px}
 .csv-preview-list{margin:0;padding-left:18px;font-size:13px;color:#263750;display:grid;gap:4px}
+/* Phase 20: read-only duplicate-name review queue */
+.dupe-list{display:grid;gap:12px;margin-top:12px}
+.dupe-pair{border:1px solid var(--border);border-radius:11px;padding:14px;display:grid;gap:10px;background:#fff}
+.dupe-pair.conflict{border-color:#efb8c2;background:#fff7f8}
+.dupe-sides{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.dupe-side{background:#f7f9fc;border-radius:8px;padding:10px;display:grid;gap:4px;overflow-wrap:anywhere}
+.dupe-pair.conflict .dupe-side{background:#fff}
+.dupe-pair .dossier-actions{margin:2px 0 0}
+.tag.cross-source{background:#dbeafe;color:#1d4ed8}
+@media(max-width:600px){.dupe-sides{grid-template-columns:1fr}}
 @media print{aside,header,#notice,#command,#overview,#research,#board,#qualification,#email,#workstation,#sales,#team,#activity,footer,#close-modal,#modal-back,#save-action,.dossier-actions{display:none!important}dialog#modal{position:static;border:0;box-shadow:none;width:100%;max-height:none;padding:0;display:block!important}.print-banner{display:block;font-weight:700;border-bottom:2px solid #152243;padding-bottom:8px;margin-bottom:14px}}

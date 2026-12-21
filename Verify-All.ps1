@@ -22,6 +22,8 @@ node --check ui/charts.js
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 node --check cloud/worker.mjs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+node --check cloud/ui.mjs
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "`n=== 4. Cloud Worker tests ==="
 node --test cloud/test_relay_compat.mjs

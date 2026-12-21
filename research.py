@@ -12,6 +12,8 @@ SECTORS = {
     'HEALTHCARE':('Hospitals','Q16917'),
     'EDUCATION':('Universities','Q3918'),
     'HOSPITALITY':('Hotels','Q27686'),
+    'PHARMACY':('Pharmacies','Q13107184'),
+    'BANKING':('Banks','Q22687'),
 }
 REGIONS = {
     'Andhra Pradesh':'Q1159',
@@ -19,6 +21,8 @@ REGIONS = {
     'Karnataka':'Q1185',
     'Tamil Nadu':'Q1445',
     'Maharashtra':'Q1191',
+    'Kerala':'Q1186',
+    'Gujarat':'Q1061',
 }
 OSM_REGIONS = {
     'Andhra Pradesh':'IN-AP',
@@ -26,11 +30,15 @@ OSM_REGIONS = {
     'Karnataka':'IN-KA',
     'Tamil Nadu':'IN-TN',
     'Maharashtra':'IN-MH',
+    'Kerala':'IN-KL',
+    'Gujarat':'IN-GJ',
 }
 OSM_TAGS = {
     'HEALTHCARE':('amenity','hospital'),
     'EDUCATION':('amenity','university'),
     'HOSPITALITY':('tourism','hotel'),
+    'PHARMACY':('amenity','pharmacy'),
+    'BANKING':('amenity','bank'),
 }
 # Curated city bounding boxes (south, west, north, east) keep Overpass queries fast and strictly enumerated.
 OSM_CITIES = {
@@ -59,6 +67,16 @@ OSM_CITIES = {
         'Mumbai': (18.89, 72.77, 19.27, 72.99),
         'Pune': (18.43, 73.76, 18.63, 73.96),
         'Nagpur': (21.08, 79.00, 21.22, 79.17),
+    },
+    'Kerala': {
+        'Kochi': (9.85, 76.20, 10.05, 76.38),
+        'Thiruvananthapuram': (8.42, 76.87, 8.60, 77.02),
+        'Kozhikode': (11.18, 75.72, 11.33, 75.86),
+    },
+    'Gujarat': {
+        'Ahmedabad': (22.92, 72.47, 23.14, 72.69),
+        'Surat': (21.08, 72.73, 21.26, 72.93),
+        'Vadodara': (22.23, 73.10, 22.38, 73.26),
     },
 }
 REGION='Andhra Pradesh'
@@ -272,6 +290,8 @@ FIXTURES={
  'HEALTHCARE':_make_fixtures('clinic','Hospital',['Fictional hospital; appointment requests are handled at reception.','Fictional hospital; public service details are available, internal workflow is unknown.']),
  'EDUCATION':_make_fixtures('edu','University',['Fictional university; staff handle admissions enquiries.','Fictional university; no software requirement is stated.']),
  'HOSPITALITY':_make_fixtures('hotel','Hotel',['Fictional hotel; reception handles reservation enquiries.','Fictional hotel; booking system details are unknown.']),
+ 'PHARMACY':_make_fixtures('pharm','Pharmacy',['Fictional pharmacy; counter staff handle prescription and stock enquiries.','Fictional pharmacy; inventory software details are unknown.']),
+ 'BANKING':_make_fixtures('bank','Bank',['Fictional bank branch; staff handle customer onboarding enquiries.','Fictional bank branch; internal software stack is unknown.']),
 }
 
 def make_overpass_query(sector,count,region=REGION,city=''):
@@ -523,6 +543,32 @@ def fuzzy_org_matches(db,workspace,name,threshold=0.86):
             if row['permission']=='BLOCKED': dnc.append(row['name'])
             else: dupes.append(row['name'])
     return dupes[:3], dnc[:3]
+
+def duplicate_candidates(db,user,threshold=0.86,limit=50):
+    """Read-only duplicate-name review queue (managers only). Never alters or merges leads."""
+    if user['role'] not in identity.MANAGERS: raise PermissionError()
+    rows=db.execute('SELECT id,name,source,permission FROM lead WHERE workspace=? ORDER BY name,id',(user['workspace'],)).fetchall()
+    normed=[]
+    for r in rows:
+        key=identity.normalize_org_name(r['name'])
+        if len(key)>=4:
+            normed.append((r,key))
+    pairs=[]
+    for i in range(len(normed)):
+        a,ka=normed[i]
+        for j in range(i+1,len(normed)):
+            b,kb=normed[j]
+            ratio=1.0 if ka==kb else difflib.SequenceMatcher(None,ka,kb).ratio()
+            if ratio>=threshold:
+                pairs.append({
+                    'a_id':a['id'],'a_name':a['name'],'a_source':a['source'],'a_permission':a['permission'],
+                    'b_id':b['id'],'b_name':b['name'],'b_source':b['source'],'b_permission':b['permission'],
+                    'ratio':round(ratio,3),
+                    'dnc_conflict':(a['permission']=='BLOCKED')!=(b['permission']=='BLOCKED'),
+                    'cross_source':a['source']!=b['source'],
+                })
+    pairs.sort(key=lambda p:(not p['dnc_conflict'],-p['ratio'],p['a_name'].casefold(),p['b_name'].casefold()))
+    return pairs[:max(0,int(limit))]
 
 def import_csv(db,user,csv_text,synthetic,source_ref,dry_run=True):
     """Provenance-tagged org CSV import (max 100 rows). Ignores email/phone/contact columns."""

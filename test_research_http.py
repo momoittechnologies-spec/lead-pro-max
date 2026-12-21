@@ -43,7 +43,7 @@ class ResearchHTTP(unittest.TestCase):
         st,_,hraw=self.req('/api/health')
         self.assertEqual(st,200)
         hdata=json.loads(hraw)
-        self.assertEqual((hdata['ok'],hdata['version'],hdata['outreach_enabled']),(True,'19.0',False))
+        self.assertEqual((hdata['ok'],hdata['version'],hdata['outreach_enabled']),(True,'20.0',False))
         self.assertNotIn('workspace',hdata)
         for asset in ('/ui/format.js','/ui/charts.js'):
             ast,ahdrs,_=self.req(asset)
@@ -342,9 +342,9 @@ class ResearchHTTP(unittest.TestCase):
         st,_,raw=self.req('/api/fetch-page-summary',{'url':'http://127.0.0.1/'},c,csrf)
         self.assertEqual(st,400)
         self.assertIn('Non-public',json.loads(raw)['error'])
-        # Phase 18: health version 18.0, city list in /api/office, valid & invalid OVERPASS city.
+        # Phase 20: health version 20.0, city list in /api/office, valid & invalid OVERPASS city.
         st,_,raw=self.req('/api/health')
-        self.assertEqual((st,json.loads(raw)['version']),(200,'19.0'))
+        self.assertEqual((st,json.loads(raw)['version']),(200,'20.0'))
         self.assertIn('Vijayawada',office['research']['cities']['Andhra Pradesh'])
         st,_,raw=self.req('/api/campaign',{'title':'Bad City','sector':'HEALTHCARE','source':'OVERPASS','region':'Andhra Pradesh','city':'Hyderabad','limit_count':5,'approve_public_source':True},c,csrf)
         self.assertEqual(st,400)
@@ -360,6 +360,28 @@ class ResearchHTTP(unittest.TestCase):
             con.execute("UPDATE campaign SET state='ERROR',attempts=3,message='HTTP 502' WHERE id=?",(cid,))
             con.commit()
         self.assertEqual(self.req('/api/campaign-retry',{'campaign':cid},c,csrf)[0],200)
+
+    def test_phase20_duplicates_http(self):
+        self.assertEqual(self.req('/api/duplicates')[0],401)
+        for role in ('hr1','exec1','sales1'):
+            ck,_,_=self.login(role)
+            self.assertEqual(self.req('/api/duplicates',cookie=ck)[0],403)
+        c,_,_=self.login('ceo')
+        import contextlib, sqlite3
+        with contextlib.closing(sqlite3.connect(self.path)) as con:
+            con.execute("INSERT INTO lead(workspace,id,name,source,permission) VALUES('demo','dup-a','Coastal Bank Ltd','Wikidata','BLOCKED')")
+            con.execute("INSERT INTO lead(workspace,id,name,source) VALUES('demo','dup-b','Coastal Bank Limited','OpenStreetMap')")
+            con.commit()
+        st,hdrs,raw=self.req('/api/duplicates',cookie=c)
+        self.assertEqual(st,200)
+        self.assertEqual(hdrs['Cache-Control'],'no-store')
+        data=json.loads(raw)
+        self.assertEqual(data['count'],1)
+        p=data['pairs'][0]
+        self.assertEqual({p['a_id'],p['b_id']},{'dup-a','dup-b'})
+        self.assertTrue(p['dnc_conflict'])
+        self.assertTrue(p['cross_source'])
+        self.assertGreaterEqual(p['ratio'],0.86)
 
     def login_with(self,user,password):
         status,headers,_=self.req('/api/login',{'username':user,'password':password})

@@ -265,14 +265,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,payload,mime,extra_headers={'ETag':etag,'Cache-Control':'no-cache'})
             return self.respond(200,payload,mime)
         if self.path=='/api/health':
-            return self.respond(200,{'ok':True,'version':'19.0','outreach_enabled':False})
+            return self.respond(200,{'ok':True,'version':'20.0','outreach_enabled':False})
         try: path=urlsplit(self.path)
         except ValueError: return self.respond(400,{'error':'Invalid request path'})
         valid_sections={'/api/section/'+s for s in ('bootstrap','leads','research','qualification','workstation','email','sales','activity','team')}
-        if self.path!='/api/office' and path.path!='/api/command-centre' and path.path!='/api/export/pipeline.csv' and path.path not in valid_sections: return self.respond(404,{'error':'Not found'})
+        if self.path!='/api/office' and path.path not in ('/api/command-centre','/api/export/pipeline.csv','/api/duplicates') and path.path not in valid_sections: return self.respond(404,{'error':'Not found'})
         with self.open_db() as db:
             user=identity.authenticate(db,self.token())
             if not user: return self.respond(401,{'error':'Sign in required'})
+            if path.path=='/api/duplicates':
+                if user['role'] not in identity.MANAGERS: return self.respond(403,{'error':'Forbidden'})
+                pairs=research.duplicate_candidates(db,user)
+                return self.respond(200,{'pairs':pairs,'count':len(pairs)})
             if path.path=='/api/export/pipeline.csv':
                 if user['role'] not in {'CEO','HEAD'} or path.query: return self.respond(403 if user['role'] not in {'CEO','HEAD'} else 400,{'error':'Forbidden' if user['role'] not in {'CEO','HEAD'} else 'Invalid export request'})
                 csv_bytes=_export_pipeline_csv(db,user)

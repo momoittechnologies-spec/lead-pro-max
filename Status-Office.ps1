@@ -3,7 +3,7 @@ $ErrorActionPreference = "Continue"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 Write-Host "=== Scheduled Tasks ==="
-foreach ($name in @("LEAD PRO MAX Portal", "LEAD PRO MAX Office Connect")) {
+foreach ($name in @("LEAD PRO MAX Portal", "LEAD PRO MAX Office Connect", "LEAD PRO MAX AI Worker")) {
   $t = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
   if ($t) {
     $info = Get-ScheduledTaskInfo -TaskName $name -ErrorAction SilentlyContinue
@@ -22,7 +22,7 @@ try {
 }
 
 Write-Host "`n=== Recent Logs (.data\logs) ==="
-foreach ($log in @("portal.log", "bridge.log")) {
+foreach ($log in @("portal.log", "bridge.log", "worker.log")) {
   $p = Join-Path $Root ".data\logs\$log"
   if (Test-Path $p) {
     Write-Host "  --- $log ---"

@@ -316,3 +316,51 @@ class Research(unittest.TestCase):
         # Cannot retry a non-ERROR campaign.
         with self.assertRaises(ValueError):
             research.retry_campaign(self.db,self.manager,cid)
+
+    def test_phase20_sectors_regions_and_duplicate_candidates(self):
+        # 5 curated sectors, 20 fictional fixtures each, verified Wikidata QIDs & OSM tags.
+        self.assertEqual(set(research.SECTORS),{'HEALTHCARE','EDUCATION','HOSPITALITY','PHARMACY','BANKING'})
+        self.assertEqual(research.SECTORS['PHARMACY'],('Pharmacies','Q13107184'))
+        self.assertEqual(research.SECTORS['BANKING'],('Banks','Q22687'))
+        for sec in ('PHARMACY','BANKING'):
+            self.assertEqual(len(research.FIXTURES[sec]),20)
+        self.assertIn('wd:Q13107184',research.make_query('PHARMACY',5,region='Kerala'))
+        self.assertIn('wd:Q1186',research.make_query('PHARMACY',5,region='Kerala'))
+        self.assertIn('wd:Q22687',research.make_query('BANKING',5,region='Gujarat'))
+        self.assertIn('wd:Q1061',research.make_query('BANKING',5,region='Gujarat'))
+        # 7 states, 22 curated city bounding boxes.
+        self.assertEqual(len(research.REGIONS),7)
+        self.assertEqual(sum(len(v) for v in research.OSM_CITIES.values()),22)
+        ql_kl=research.make_overpass_query('PHARMACY',5,'Kerala','Kochi')
+        self.assertIn('"amenity"="pharmacy"',ql_kl)
+        self.assertIn('(9.85,76.2,10.05,76.38)',ql_kl)
+        ql_gj=research.make_overpass_query('BANKING',5,'Gujarat','Ahmedabad')
+        self.assertIn('"amenity"="bank"',ql_gj)
+        self.assertIn('(22.92,72.47,23.14,72.69)',ql_gj)
+        # Read-only duplicate_candidates: manager guard, DNC conflict priority, cross-source detection.
+        exec_user={'workspace':'demo','role':'EXECUTIVE','id':'ex1'}
+        with self.assertRaises(PermissionError):
+            research.duplicate_candidates(self.db,self.hr)
+        with self.assertRaises(PermissionError):
+            research.duplicate_candidates(self.db,exec_user)
+        with self.db:
+            # High-similarity non-DNC same-source pair
+            self.db.execute("INSERT INTO lead(workspace,id,name,source) VALUES('demo','d1','Apex Pharma Care','Wikidata')")
+            self.db.execute("INSERT INTO lead(workspace,id,name,source) VALUES('demo','d2','Apex Pharma Care','Wikidata')")
+            # Lower-similarity DNC conflict cross-source pair (must still sort FIRST)
+            self.db.execute("INSERT INTO lead(workspace,id,name,source,permission) VALUES('demo','d3','Sunrise Medical Center','Wikidata','BLOCKED')")
+            self.db.execute("INSERT INTO lead(workspace,id,name,source) VALUES('demo','d4','Sunrise Medical Centre','OpenStreetMap')")
+            # Other workspace noise must not leak
+            self.db.execute("INSERT INTO lead(workspace,id,name,source) VALUES('other','o1','Sunrise Medical Center','Wikidata')")
+        before_count=self.db.execute("SELECT count(*) FROM lead WHERE workspace='demo'").fetchone()[0]
+        pairs=research.duplicate_candidates(self.db,self.manager)
+        after_count=self.db.execute("SELECT count(*) FROM lead WHERE workspace='demo'").fetchone()[0]
+        self.assertEqual(before_count,after_count)
+        self.assertEqual(len(pairs),2)
+        self.assertTrue(pairs[0]['dnc_conflict'])
+        self.assertTrue(pairs[0]['cross_source'])
+        self.assertEqual({pairs[0]['a_id'],pairs[0]['b_id']},{'d3','d4'})
+        self.assertFalse(pairs[1]['dnc_conflict'])
+        self.assertFalse(pairs[1]['cross_source'])
+        self.assertEqual(pairs[1]['ratio'],1.0)
+        self.assertEqual({pairs[1]['a_id'],pairs[1]['b_id']},{'d1','d2'})

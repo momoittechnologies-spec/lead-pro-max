@@ -192,4 +192,31 @@ class Infrastructure(unittest.TestCase):
             self.assertEqual(con.execute("SELECT city FROM campaign WHERE id='c1'").fetchone()[0], '')
             self.assertIsNone(con.execute('PRAGMA foreign_key_check').fetchone())
 
+    def test_worker_redirects_windowless_and_cloud_ui_syntax(self):
+        import ast, shutil, subprocess
+        root = Path(__file__).resolve().parent
+        source = (root / 'worker.py').read_text(encoding='utf-8')
+        tree = ast.parse(source, filename='worker.py')
+        imports_redirect = any(
+            isinstance(node, ast.ImportFrom) and node.module == 'office'
+            and any(alias.name == 'redirect_if_windowless' for alias in node.names)
+            for node in ast.walk(tree)
+        )
+        self.assertTrue(imports_redirect, 'worker.py must import redirect_if_windowless from office')
+        calls_worker_log = any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name) and node.func.id == 'redirect_if_windowless'
+            and node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value == 'worker.log'
+            for node in ast.walk(tree)
+        )
+        self.assertTrue(calls_worker_log, "worker.py must call redirect_if_windowless('worker.log')")
+        self.assertTrue((root / 'cloud' / 'ui.mjs').is_file())
+        if not shutil.which('node'):
+            self.skipTest('Node.js not available')
+        proc = subprocess.run(
+            ['node', '--check', 'cloud/ui.mjs'],
+            cwd=str(root), capture_output=True, text=True, timeout=15
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
 if __name__=='__main__':unittest.main()
