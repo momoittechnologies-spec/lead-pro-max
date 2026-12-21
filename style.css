@@ -63,4 +63,9 @@ nav button{display:flex;align-items:center;gap:10px}
 .nav-ic{width:17px;height:17px;flex:0 0 17px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
 nav button.active .nav-ic{opacity:1}
 #notice.error{background:#fff0f2;border-color:#efb8c2;color:#a01f36}
+/* Phase 18: inline CSV dry-run preview */
+.csv-preview-summary{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}
+.csv-preview-group{border-top:1px solid var(--border);padding:12px 0}
+.csv-preview-group h3{font-size:13px;color:#304f84;margin-bottom:6px}
+.csv-preview-list{margin:0;padding-left:18px;font-size:13px;color:#263750;display:grid;gap:4px}
 @media print{aside,header,#notice,#command,#overview,#research,#board,#qualification,#email,#workstation,#sales,#team,#activity,footer,#close-modal,#modal-back,#save-action,.dossier-actions{display:none!important}dialog#modal{position:static;border:0;box-shadow:none;width:100%;max-height:none;padding:0;display:block!important}.print-banner{display:block;font-weight:700;border-bottom:2px solid #152243;padding-bottom:8px;margin-bottom:14px}}

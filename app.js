@@ -36,14 +36,59 @@ $('workspace-policy-btn').onclick=()=>{const wp=state.workspace_policy||{require
 $('change-password').onclick=()=>openForm('Change your password',[el('p','Other browser sessions for your account will be revoked when you save a new password.'),field('current_password','Current password','password'),field('new_password','New password (12–128 chars)','password'),button('Sign out other devices now',async()=>{try{await api('session-revoke',{});showNotice('Other browser sessions signed out.');$('modal').close();await refresh()}catch(e){$('form-error').textContent=e.message}})],d=>api('change-password',d));
 $('banner-change-pw').onclick=()=>$('change-password').click();
 $('manual-lead-btn').onclick=()=>openForm('Add organisation record',[el('p','Enter an organisation name and public provenance URL (or fictional marker). Do not enter personal emails or phone numbers.'),field('name','Organisation name'),field('synthetic','Data source','select',[['yes','Fictional simulation'],['no','Organisation record']]),field('source_ref','Source URL or fictional reference'),field('evidence','Observed public facts (redacted)','textarea')],d=>api('manual-lead',{name:d.name,synthetic:d.synthetic==='yes',source_ref:d.source_ref,evidence:d.evidence}));
-$('import-csv-btn').onclick=()=>{const syn=field('synthetic','Data source','select',[['yes','Fictional simulation'],['no','Organisation record (public directory/event)']]);const ref=field('source_ref','Batch provenance URL or fictional reference');const csv=field('csv_text','CSV rows (header must include name; optional: source_ref, note — email/phone ignored)','textarea');csv.querySelector('textarea').placeholder='name,note\nSunrise Hospital,Multi-specialty clinic';const mode=field('action','Step','select',[['preview','Preview first (dry run — no writes)'],['import','Import clean non-duplicate rows']]);openForm('Import organisations CSV',[el('p','Maximum 100 rows. Automatically checks fuzzy duplicates and blocks matches against Do-Not-Contact records. Personal contact columns are ignored.'),syn,ref,csv,mode],async d=>{const r=await api('import-csv',{synthetic:d.synthetic==='yes',source_ref:d.source_ref,csv_text:d.csv_text,dry_run:d.action!=='import'});const msg=r.dry_run?'Preview: '+r.will_add+' ready, '+r.duplicates.length+' duplicate(s), '+r.dnc_warnings.length+' DNC match(es), '+r.errors.length+' error(s).':'Imported '+r.added+' organisation(s) ('+r.duplicates.length+' skipped duplicate, '+r.dnc_warnings.length+' DNC blocked).';showNotice(msg,r.errors.length>0||r.dnc_warnings.length>0);return r})};
+function showCsvPreview(r,draft){
+ const nodes=[el('p','Dry-run complete — no records have been written yet.')];
+ const summary=el('div',undefined,'csv-preview-summary');
+ for(const [lbl,n,cls] of [['Ready to import',r.will_add,'ready'],['Fuzzy duplicates',r.duplicates.length,'warn'],['DNC blocked',r.dnc_warnings.length,'blocked'],['Errors',r.errors.length,r.errors.length?'blocked':'']]){
+  const chip=el('span',lbl+': '+n,'tag'+(cls?' '+cls:''));summary.append(chip)
+ }
+ nodes.push(summary);
+ const group=(title,items,fmt)=>{if(!items.length)return;const g=el('div',undefined,'csv-preview-group');g.append(el('h3',title));const ul=el('ul',undefined,'csv-preview-list');for(const it of items)ul.append(el('li',fmt(it)));g.append(ul);nodes.push(g)};
+ group('Ready to import (preview)',r.preview||[],x=>x.name+(x.note?' — '+x.note:''));
+ group('Skipped fuzzy duplicates',r.duplicates||[],x=>'Row '+x.row+': '+x.name+' (matches '+x.match+')');
+ group('Blocked — matches Do-Not-Contact',r.dnc_warnings||[],x=>'Row '+x.row+': '+x.name+' (DNC: '+x.match+')');
+ group('Row errors',r.errors||[],x=>x);
+ const actions=el('div',undefined,'dossier-actions');
+ actions.append(button('Edit CSV',()=>openCsvImport(draft)));
+ if(r.will_add>0)actions.append(button('Confirm & import '+r.will_add+' row'+(r.will_add===1?'':'s'),async()=>{
+  try{
+   const done=await api('import-csv',{synthetic:draft.synthetic==='yes',source_ref:draft.source_ref,csv_text:draft.csv_text,dry_run:false});
+   $('modal').close();
+   showNotice('Imported '+done.added+' organisation(s) ('+done.duplicates.length+' skipped duplicate, '+done.dnc_warnings.length+' DNC blocked).',done.errors.length>0||done.dnc_warnings.length>0);
+   await refresh();
+  }catch(err){$('form-error').textContent=err.message}
+ },'primary'));
+ nodes.push(actions);
+ submitAction=null;modalBackFn=()=>openCsvImport(draft);$('modal-back').hidden=false;$('save-action').hidden=true;
+ $('modal-title').textContent='CSV import preview';$('fields').replaceChildren(...nodes);$('form-error').textContent='';
+ if(!$('modal').open)$('modal').showModal();
+}
+function openCsvImport(draft={}){
+ const syn=field('synthetic','Data source','select',[['yes','Fictional simulation'],['no','Organisation record (public directory/event)']]);
+ if(draft.synthetic)syn.querySelector('select').value=draft.synthetic;
+ const ref=field('source_ref','Batch provenance URL or fictional reference');
+ if(draft.source_ref)ref.querySelector('input').value=draft.source_ref;
+ const csv=field('csv_text','CSV rows (header must include name; optional: source_ref, note — email/phone ignored)','textarea');
+ csv.querySelector('textarea').placeholder='name,note\nSunrise Hospital,Multi-specialty clinic';
+ if(draft.csv_text)csv.querySelector('textarea').value=draft.csv_text;
+ const mode=field('action','Step','select',[['preview','Preview first (dry run — no writes)'],['import','Import clean non-duplicate rows']]);
+ if(draft.action)mode.querySelector('select').value=draft.action;
+ openForm('Import organisations CSV',[el('p','Maximum 100 rows. Automatically checks fuzzy duplicates and blocks matches against Do-Not-Contact records. Personal contact columns are ignored.'),syn,ref,csv,mode],async d=>{
+  const isDry=d.action!=='import';
+  const r=await api('import-csv',{synthetic:d.synthetic==='yes',source_ref:d.source_ref,csv_text:d.csv_text,dry_run:isDry});
+  if(isDry){showCsvPreview(r,d);return {__keepModal:true}}
+  showNotice('Imported '+r.added+' organisation(s) ('+r.duplicates.length+' skipped duplicate, '+r.dnc_warnings.length+' DNC blocked).',r.errors.length>0||r.dnc_warnings.length>0);
+  return r;
+ });
+}
+$('import-csv-btn').onclick=()=>openCsvImport();
 function field(name,label,type='text',options){const l=el('label',label);let input;if(options){input=el('select');for(const [value,text] of options){const o=el('option',text);o.value=value;input.append(o)}}else if(type==='textarea')input=el('textarea');else{input=el('input');input.type=type}input.name=name;input.required=true;if(name==='password'){input.minLength=12;input.maxLength=128;input.autocomplete='new-password'}if(name==='due'&&type==='date'){input.min=state?.workstation?.today||new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}l.append(input);return l}
 function openForm(title,fields,action,backFn=null){if(!$('modal').open)lastFocus=document.activeElement;modalBackFn=backFn;$('modal-back').hidden=!backFn;$('save-action').hidden=false;$('modal-title').textContent=title;$('fields').replaceChildren(...fields);$('form-error').textContent='';submitAction=action;if(!$('modal').open)$('modal').showModal()}
 $('modal-back').onclick=()=>{if(modalBackFn){const fn=modalBackFn;modalBackFn=null;$('modal-back').hidden=true;fn()}};
 $('close-modal').onclick=()=>{modalBackFn=null;$('modal-back').hidden=true;$('modal').close()};
 $('modal').addEventListener('close',()=>{if(lastFocus?.focus)try{lastFocus.focus()}catch{}lastFocus=null});
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!$('modal').open&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName||'')){const map={board:'search',qualification:'qual-search',email:'email-search',workstation:'work-search',activity:'activity-search'};const target=map[view]&&$(map[view]);if(target){e.preventDefault();target.focus()}}});
-$('action-form').onsubmit=async e=>{e.preventDefault();if(!submitAction)return;$('save-action').disabled=true;const before=$('notice').textContent;try{await submitAction(Object.fromEntries(new FormData(e.target)));$('modal').close();if($('notice').textContent===before)showNotice('Saved successfully.');await refresh()}catch(err){$('form-error').textContent=err.message}finally{$('save-action').disabled=false}};
+$('action-form').onsubmit=async e=>{e.preventDefault();if(!submitAction)return;$('save-action').disabled=true;const before=$('notice').textContent;try{const out=await submitAction(Object.fromEntries(new FormData(e.target)));if(out?.__keepModal)return;$('modal').close();if($('notice').textContent===before)showNotice('Saved successfully.');await refresh()}catch(err){$('form-error').textContent=err.message}finally{$('save-action').disabled=false}};
 $('add-member').onclick=()=>openForm('Add team member',[field('name','Full name'),field('username','Username'),field('role','Role','select',Object.entries(roles).filter(([r])=>r!=='CEO'&&(state.user.role==='CEO'||r!=='HR'))),field('password','Initial password','password')],data=>api('members',data));
 function assignment(l){const options=state.team.filter(x=>x.role==='EXECUTIVE'&&x.active).map(x=>[x.id,x.name]);if(!options.length){$('notice').textContent='Add an active marketing executive before assigning leads.';return}openForm('Assign '+l.name,[field('member','Marketing executive','select',options),field('due','Due date','date'),field('reason','Assignment reason','textarea')],d=>api('assign',{...d,lead:l.id}))}
 function review(l){openForm('Research · '+l.name,[field('stage','Stage','select',[['RESEARCH','Research'],['REVIEW','Human review']]),field('note','Evidence or research note','textarea')],d=>api('review',{...d,lead:l.id}))}
@@ -69,7 +114,7 @@ function renderResearch(){
   const box=el('article',undefined,'panel campaign-card');const head=el('div',undefined,'section-head');
   head.append(el('span',c.source==='DEMO'?'Synthetic':c.source==='OVERPASS'?'OpenStreetMap':'Wikidata pilot','tag'),el('span',c.state,c.state==='ERROR'?'tag warn':'tag'));
   const stats=el('div',undefined,'campaign-stats');for(const [value,name] of [[c.found,'Discovered'],[c.added,'New leads'],[c.analysed,'Jobs finished']]){const item=el('div');item.append(el('strong',value),el('small',name));stats.append(item)}
-  box.append(head,el('h3',c.title),el('p',(r.sectors.find(x=>x.id===c.sector)?.name||c.sector)+' · '+c.region+' · '+c.limit_count+' max'),stats,el('p',c.message||'Waiting for the matching worker mode.'),el('small',istStamp(c.created)));
+  box.append(head,el('h3',c.title),el('p',(r.sectors.find(x=>x.id===c.sector)?.name||c.sector)+' · '+c.region+(c.city?' ('+c.city+')':'')+' · '+c.limit_count+' max'),stats,el('p',c.message||'Waiting for the matching worker mode.'),el('small',istStamp(c.created)));
   $('campaigns').append(box)
  }
 }
@@ -81,15 +126,36 @@ $('edit-profile').onclick=()=>{
 };
 $('new-campaign').onclick=()=>{
  const limit=field('limit_count','Maximum results (1–20)','number');const n=limit.querySelector('input');n.min=1;n.max=20;n.value=10;
+ const regionField=field('region','Region','select',(state.research.regions||['Andhra Pradesh']).map(r=>[r,r]));
+ const cityField=field('city','City / hub (optional — faster Overpass)','select',[['','Entire state (slower on public Overpass)']]);
+ cityField.querySelector('select').required=false;
+ const srcField=field('source','Discovery source','select',[['DEMO','Synthetic sandbox'],['OVERPASS','OpenStreetMap Overpass (India public directory)'],['WIKIDATA','Wikidata public organisation records']]);
  const offset=field('query_offset','Wikidata page offset (0–500)','number');const off=offset.querySelector('input');off.min=0;off.max=500;off.value=0;
- const regions=(state.research.regions||['Andhra Pradesh']).map(r=>[r,r]);
- const items=[field('title','Campaign name'),field('sector','Industry','select',state.research.sectors.map(s=>[s.id,s.name])),field('region','Region','select',regions),field('source','Discovery source','select',[['DEMO','Synthetic sandbox'],['OVERPASS','OpenStreetMap Overpass (India public directory)'],['WIKIDATA','Wikidata public organisation records']]),limit,offset,field('include_subclasses','Wikidata subclass match','select',[['no','Exact class match (faster)'],['yes','Include subclasses (wider coverage)']]),field('approve_public_source','Allow public organisation discovery?','select',[['no','No — synthetic only'],['yes','Yes — allow organisation-level public discovery']])];
- openForm('New discovery campaign',items,d=>{if((d.source==='WIKIDATA'||d.source==='OVERPASS')&&d.approve_public_source!=='yes')throw Error('Confirm public-source discovery or choose Synthetic.');return api('campaign',{...d,limit_count:Number(d.limit_count),query_offset:Number(d.query_offset||0),include_subclasses:d.include_subclasses==='yes',approve_public_source:d.approve_public_source==='yes'})})
+ const subField=field('include_subclasses','Wikidata subclass match','select',[['no','Exact class match (faster)'],['yes','Include subclasses (wider coverage)']]);
+ const approveField=field('approve_public_source','Allow public organisation discovery?','select',[['no','No — synthetic only'],['yes','Yes — allow organisation-level public discovery']]);
+ const syncCities=()=>{
+  const reg=regionField.querySelector('select').value;
+  const sel=cityField.querySelector('select');
+  sel.replaceChildren(new Option('Entire state (slower on public Overpass)',''));
+  for(const c of (state.research.cities?.[reg]||[]))sel.append(new Option(c+' (fast bounding box)',c));
+ };
+ const syncSource=()=>{
+  const src=srcField.querySelector('select').value;
+  cityField.hidden=src!=='OVERPASS';
+  offset.hidden=src!=='WIKIDATA';
+  subField.hidden=src!=='WIKIDATA';
+  approveField.hidden=src==='DEMO';
+ };
+ regionField.querySelector('select').onchange=syncCities;
+ srcField.querySelector('select').onchange=syncSource;
+ syncCities();syncSource();
+ const items=[field('title','Campaign name'),field('sector','Industry','select',state.research.sectors.map(s=>[s.id,s.name])),regionField,srcField,cityField,limit,offset,subField,approveField];
+ openForm('New discovery campaign',items,d=>{if((d.source==='WIKIDATA'||d.source==='OVERPASS')&&d.approve_public_source!=='yes')throw Error('Confirm public-source discovery or choose Synthetic.');return api('campaign',{...d,city:d.source==='OVERPASS'?(d.city||''):'',limit_count:Number(d.limit_count),query_offset:Number(d.query_offset||0),include_subclasses:d.include_subclasses==='yes',approve_public_source:d.approve_public_source==='yes'})})
 };
 function dossier(l){
  submitAction=null;const d=state.reports[l.id],r=d.report, nodes=[];
  const block=(title,value)=>{const b=el('div',undefined,'dossier-block');b.append(el('h3',title),el('p',value));nodes.push(b)};
- block(d.source==='WIKIDATA'?'Structured source snapshot':'Synthetic source facts',d.evidence);block('Collected',istStamp(d.collected));
+ block(d.source==='WIKIDATA'?'Structured source snapshot':d.source==='OVERPASS'?'OpenStreetMap source snapshot':'Synthetic source facts',d.evidence);block('Collected',istStamp(d.collected));
  if(d.source_url&&/^https:\/\/www\.(?:wikidata\.org\/wiki\/Q[1-9][0-9]*|openstreetmap\.org\/(?:node|way|relation)\/[1-9][0-9]*)$/.test(d.source_url)){const link=el('a',d.source==='OVERPASS'?'Open OpenStreetMap source':'Open Wikidata source');link.href=d.source_url;link.target='_blank';link.rel='noopener noreferrer';nodes.push(link)}
  if(d.source==='DEMO')block('Source type','Fictional data. Do not use for actual sales.');
  if(r?.status==='HUMAN_REVIEW_REQUIRED'){block('Analysis mode',r.model==='SIMULATED'?'Simulated analysis — not a model result':r.model+(r.duration_ms?` · ${(r.duration_ms/1000).toFixed(1)}s`:''));block('Exact snapshot excerpt',r.evidence_quote);block('Exploratory service hypothesis',r.service_hypothesis);block('Human research question',r.research_question);block('Buying intent','Unknown. No confirmed requirement.');if(r.low_info_quote)nodes.push(el('p','Source snapshot is minimal — validate manually during review.','tag warn'));if(managers.includes(state.user.role)||state.user.role==='EXECUTIVE'){const fb=el('div',undefined,'dossier-actions');fb.append(el('small','Rate AI output:'));for(const [val,lbl] of [['USEFUL','Useful'],['NEEDS_EDIT','Needs edit'],['INACCURATE','Inaccurate']])fb.append(button(lbl,async()=>{try{await api('ai-feedback',{target_kind:'RESEARCH',target_id:l.id,rating:val});$('notice').textContent='AI feedback saved locally.'}catch(err){$('form-error').textContent=err.message}}));nodes.push(fb)}}

@@ -43,6 +43,7 @@ def ensure_columns(db):
         ('lead','created_at','INTEGER'),
         ('campaign','query_offset','INTEGER NOT NULL DEFAULT 0 CHECK(query_offset BETWEEN 0 AND 500)'),
         ('campaign','include_subclasses','INTEGER NOT NULL DEFAULT 0 CHECK(include_subclasses IN (0,1))'),
+        ('campaign','city',"TEXT NOT NULL DEFAULT ''"),
         ('sales_handover','superseded_by_cycle','INTEGER NOT NULL DEFAULT 0 CHECK(superseded_by_cycle IN (0,1))'),
     ]
     for table,col,definition in migrations:
@@ -67,6 +68,7 @@ def migrate_overpass_source(db):
         db.execute('''CREATE TABLE campaign_new (
          workspace TEXT NOT NULL REFERENCES workspace(id), id TEXT NOT NULL,
          title TEXT NOT NULL, sector TEXT NOT NULL, region TEXT NOT NULL,
+         city TEXT NOT NULL DEFAULT '',
          source TEXT NOT NULL CHECK(source IN ('DEMO','WIKIDATA','OVERPASS')),
          limit_count INTEGER NOT NULL CHECK(limit_count BETWEEN 1 AND 20),
          profile TEXT NOT NULL, created INTEGER NOT NULL,
@@ -231,7 +233,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,payload,mime,extra_headers={'ETag':etag,'Cache-Control':'no-cache'})
             return self.respond(200,payload,mime)
         if self.path=='/api/health':
-            return self.respond(200,{'ok':True,'version':'17.0','outreach_enabled':False})
+            return self.respond(200,{'ok':True,'version':'18.0','outreach_enabled':False})
         try: path=urlsplit(self.path)
         except ValueError: return self.respond(400,{'error':'Invalid request path'})
         valid_sections={'/api/section/'+s for s in ('bootstrap','leads','research','qualification','workstation','email','sales','activity','team')}
@@ -380,7 +382,8 @@ class Handler(BaseHTTPRequestHandler):
                     research.create_campaign(db,user,data['title'],data['sector'],data['source'],data['limit_count'],
                         region=data.get('region',research.REGION),
                         query_offset=data.get('query_offset',0),
-                        include_subclasses=bool(data.get('include_subclasses',False)))
+                        include_subclasses=bool(data.get('include_subclasses',False)),
+                        city=data.get('city',''))
                 elif self.path=='/api/import-csv':
                     res=research.import_csv(db,user,data['csv_text'],data['synthetic'],data['source_ref'],bool(data.get('dry_run',True)))
                     return self.respond(200,res)

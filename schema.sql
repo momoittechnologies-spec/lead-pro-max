@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS company_profile (
 CREATE TABLE IF NOT EXISTS campaign (
  workspace TEXT NOT NULL REFERENCES workspace(id), id TEXT NOT NULL,
  title TEXT NOT NULL, sector TEXT NOT NULL, region TEXT NOT NULL,
+ city TEXT NOT NULL DEFAULT '',
  source TEXT NOT NULL CHECK(source IN ('DEMO','WIKIDATA','OVERPASS')),
  limit_count INTEGER NOT NULL CHECK(limit_count BETWEEN 1 AND 20),
  profile TEXT NOT NULL, created INTEGER NOT NULL,

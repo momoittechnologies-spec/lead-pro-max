@@ -263,3 +263,38 @@ class Research(unittest.TestCase):
             self.assertNotIn('evil()',res['excerpt'])
             self.assertNotIn('9876543210',res['excerpt'])
             self.assertNotIn('team@example.org',res['excerpt'])
+
+    def test_phase18_overpass_city_bboxes_and_migration(self):
+        # Curated city bounding-box query replaces slow full-state admin_level=4 scan.
+        ql=research.make_overpass_query('HEALTHCARE',5,'Andhra Pradesh','Vijayawada')
+        self.assertIn('(16.45,80.56,16.58,80.72)',ql)
+        self.assertNotIn('ISO3166-2',ql)
+        with self.assertRaises(ValueError):
+            research.make_overpass_query('HEALTHCARE',5,'Andhra Pradesh','Hyderabad')
+        with self.assertRaises(ValueError):
+            research.make_overpass_query('HEALTHCARE',5,'Andhra Pradesh','FakeCity')
+        # Parser falls back to queried city when addr:city tag is absent.
+        parsed=research.parse_overpass({'elements':[
+            {'type':'node','id':999,'tags':{'name':'Krishna Care Hospital'}}
+        ]},'HEALTHCARE',5,'Andhra Pradesh',city='Vijayawada')
+        self.assertIn('Area: Vijayawada.',parsed[0]['evidence'])
+        # Campaign stores city for OVERPASS and clears city for DEMO.
+        cid=research.create_campaign(self.db,self.manager,'OSM VJA','HEALTHCARE','OVERPASS',5,'Andhra Pradesh',city='Vijayawada')
+        cv=research.campaign_view(self.db,self.manager)
+        self.assertEqual(cv['campaigns'][0]['city'],'Vijayawada')
+        self.assertIn('Vijayawada',cv['cities']['Andhra Pradesh'])
+        with self.assertRaises(ValueError):
+            research.create_campaign(self.db,self.manager,'Bad City','HEALTHCARE','OVERPASS',5,'Telangana',city='Vijayawada')
+        self.assertIsNotNone(research.claim_campaign(self.db,'demo',('WIKIDATA','OVERPASS'),1))
+        # Ensure legacy Phase 17 campaign table (without city column) migrates idempotently.
+        import office, sqlite3
+        old=sqlite3.connect(':memory:'); old.row_factory=sqlite3.Row
+        self.addCleanup(old.close)
+        old.execute('PRAGMA foreign_keys=ON')
+        schema_17=(office.ROOT/'schema.sql').read_text(encoding='utf-8').replace(" city TEXT NOT NULL DEFAULT '',\n",'')
+        old.executescript(schema_17)
+        office.seed(old)
+        old.execute("INSERT INTO campaign(workspace,id,title,sector,region,source,limit_count,profile,created) VALUES('demo','c17','Old17','HEALTHCARE','Andhra Pradesh','OVERPASS',5,'{}',1)")
+        old.commit()
+        office.ensure_columns(old)
+        self.assertEqual(old.execute("SELECT city FROM campaign WHERE id='c17'").fetchone()[0],'')

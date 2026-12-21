@@ -43,7 +43,7 @@ class ResearchHTTP(unittest.TestCase):
         st,_,hraw=self.req('/api/health')
         self.assertEqual(st,200)
         hdata=json.loads(hraw)
-        self.assertEqual((hdata['ok'],hdata['version'],hdata['outreach_enabled']),(True,'17.0',False))
+        self.assertEqual((hdata['ok'],hdata['version'],hdata['outreach_enabled']),(True,'18.0',False))
         self.assertNotIn('workspace',hdata)
         for asset in ('/ui/format.js','/ui/charts.js'):
             ast,ahdrs,_=self.req(asset)
@@ -342,6 +342,14 @@ class ResearchHTTP(unittest.TestCase):
         st,_,raw=self.req('/api/fetch-page-summary',{'url':'http://127.0.0.1/'},c,csrf)
         self.assertEqual(st,400)
         self.assertIn('Non-public',json.loads(raw)['error'])
+        # Phase 18: health version 18.0, city list in /api/office, valid & invalid OVERPASS city.
+        st,_,raw=self.req('/api/health')
+        self.assertEqual((st,json.loads(raw)['version']),(200,'18.0'))
+        self.assertIn('Vijayawada',office['research']['cities']['Andhra Pradesh'])
+        st,_,raw=self.req('/api/campaign',{'title':'Bad City','sector':'HEALTHCARE','source':'OVERPASS','region':'Andhra Pradesh','city':'Hyderabad','limit_count':5,'approve_public_source':True},c,csrf)
+        self.assertEqual(st,400)
+        st,_,raw=self.req('/api/campaign',{'title':'OSM Vizag','sector':'HEALTHCARE','source':'OVERPASS','region':'Andhra Pradesh','city':'Visakhapatnam','limit_count':5,'approve_public_source':True},c,csrf)
+        self.assertEqual(st,200)
 
     def login_with(self,user,password):
         status,headers,_=self.req('/api/login',{'username':user,'password':password})

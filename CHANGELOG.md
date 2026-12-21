@@ -2,6 +2,12 @@
 
 All notable releases of **LEAD PRO MAX** by **MOMO IT TECHNOLOGIES**.
 
+## Phase 18 — 2026-12-21
+- **Curated city bounding-box Overpass discovery (`OSM_CITIES`):** Added strictly enumerated city/hub bounding boxes across all 5 supported states (`Visakhapatnam`, `Vijayawada`, `Tirupati`, `Guntur`, `Kadapa`, `Hyderabad`, `Warangal`, `Bengaluru`, `Mysuru`, `Mangaluru`, `Chennai`, `Coimbatore`, `Madurai`, `Mumbai`, `Pune`, `Nagpur`). Replaces slow full-state `admin_level="4"` scans with fast spatial-index bbox queries while preserving zero arbitrary QL injection. Added idempotent `campaign.city` migration.
+- **Inline CSV dry-run preview modal:** Dry-run preview now stays inside the modal showing structured chips & lists (`Ready to import`, `Skipped fuzzy duplicates`, `Blocked — DNC`, `Row errors`) with **Edit CSV** and one-click **Confirm & import N rows**.
+- **Campaign modal progressive disclosure & dossier fix:** Dynamically shows **City / hub** only for Overpass and offset/subclass options only for Wikidata; hides public-source approval on Synthetic sandbox; fixed `OVERPASS` research dossier heading to display **OpenStreetMap source snapshot**.
+- **Health endpoint version:** Bumped `GET /api/health` to `18.0`.
+
 ## Phase 17 — 2026-12-21
 - **OpenStreetMap / Overpass discovery (`OVERPASS`):** Added fixed-endpoint ODbL Overpass QL connector (`overpass-api.de`) across `AP`, `TS`, `KA`, `TN`, and `MH` for hospitals, universities, and hotels. Extracts org-level metadata only and explicitly drops `phone`/`email`/`contact:email` tags. Includes idempotent SQLite table migration preserving existing rows and foreign keys.
 - **Provenance-tagged CSV importer (`POST /api/import-csv`):** Dry-run preview + commit import (up to 100 rows), ignores personal contact columns, runs `difflib` fuzzy deduplication, and blocks near-matches against sticky `DO_NOT_CONTACT` organisations.

@@ -32,6 +32,35 @@ OSM_TAGS = {
     'EDUCATION':('amenity','university'),
     'HOSPITALITY':('tourism','hotel'),
 }
+# Curated city bounding boxes (south, west, north, east) keep Overpass queries fast and strictly enumerated.
+OSM_CITIES = {
+    'Andhra Pradesh': {
+        'Visakhapatnam': (17.62, 83.15, 17.83, 83.42),
+        'Vijayawada': (16.45, 80.56, 16.58, 80.72),
+        'Tirupati': (13.57, 79.35, 13.70, 79.50),
+        'Guntur': (16.25, 80.38, 16.36, 80.50),
+        'Kadapa': (14.42, 78.77, 14.53, 78.89),
+    },
+    'Telangana': {
+        'Hyderabad': (17.28, 78.32, 17.56, 78.60),
+        'Warangal': (17.92, 79.52, 18.06, 79.66),
+    },
+    'Karnataka': {
+        'Bengaluru': (12.83, 77.46, 13.14, 77.78),
+        'Mysuru': (12.24, 76.58, 12.37, 76.72),
+        'Mangaluru': (12.81, 74.79, 12.96, 74.93),
+    },
+    'Tamil Nadu': {
+        'Chennai': (12.92, 80.14, 13.22, 80.33),
+        'Coimbatore': (10.94, 76.89, 11.10, 77.05),
+        'Madurai': (9.87, 78.05, 9.99, 78.20),
+    },
+    'Maharashtra': {
+        'Mumbai': (18.89, 72.77, 19.27, 72.99),
+        'Pune': (18.43, 73.76, 18.63, 73.96),
+        'Nagpur': (21.08, 79.00, 21.22, 79.17),
+    },
+}
 REGION='Andhra Pradesh'
 PROMPT_VERSION='10.1'
 LEASE=300
@@ -113,11 +142,16 @@ def save_profile(db,user,company,services,ideal_client):
                    (user['workspace'],company,json.dumps(services),ideal_client,int(time.time())))
         identity.audit(db,user,'PROFILE_UPDATED','Company research profile updated')
 
-def create_campaign(db,user,title,sector,source,limit_count,region=REGION,query_offset=0,include_subclasses=False):
+def create_campaign(db,user,title,sector,source,limit_count,region=REGION,query_offset=0,include_subclasses=False,city=''):
     if user['role'] not in identity.MANAGERS: raise PermissionError()
     title=clean_text(title,100)
     if sector not in SECTORS or source not in ('DEMO','WIKIDATA','OVERPASS') or type(limit_count) is not int or not 1<=limit_count<=20: raise ValueError('Invalid campaign')
     if region not in REGIONS: raise ValueError('Unsupported region')
+    city=(city or '').strip() if isinstance(city,str) else ''
+    if city and city not in OSM_CITIES.get(region,{}):
+        raise ValueError('Unsupported city for selected region')
+    if source!='OVERPASS':
+        city=''
     if type(query_offset) is not int or not 0<=query_offset<=500: raise ValueError('Offset must be between 0 and 500')
     if type(include_subclasses) is not bool: raise ValueError('Invalid subclass flag')
     profile=get_profile(db,user['workspace'])
@@ -128,13 +162,17 @@ def create_campaign(db,user,title,sector,source,limit_count,region=REGION,query_
         # One pending discovery per source/workspace limits accidental bulk requests.
         if db.execute("SELECT 1 FROM campaign WHERE workspace=? AND source=? AND state IN ('QUEUED','RUNNING')",(user['workspace'],source)).fetchone():
             raise ValueError('A campaign for this source is already pending')
-        if 'query_offset' in has_ext and 'include_subclasses' in has_ext:
+        if {'query_offset','include_subclasses','city'}<=has_ext:
+            db.execute('INSERT INTO campaign(workspace,id,title,sector,region,city,source,limit_count,profile,created,query_offset,include_subclasses) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                       (user['workspace'],cid,title,sector,region,city,source,limit_count,json.dumps(profile),int(time.time()),query_offset,int(include_subclasses)))
+        elif {'query_offset','include_subclasses'}<=has_ext:
             db.execute('INSERT INTO campaign(workspace,id,title,sector,region,source,limit_count,profile,created,query_offset,include_subclasses) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
                        (user['workspace'],cid,title,sector,region,source,limit_count,json.dumps(profile),int(time.time()),query_offset,int(include_subclasses)))
         else:
             db.execute('INSERT INTO campaign(workspace,id,title,sector,region,source,limit_count,profile,created) VALUES(?,?,?,?,?,?,?,?,?)',
                        (user['workspace'],cid,title,sector,region,source,limit_count,json.dumps(profile),int(time.time())))
-        identity.audit(db,user,'CAMPAIGN_CREATED',f'{title} · {region}')
+        scope=f'{region} ({city})' if city else region
+        identity.audit(db,user,'CAMPAIGN_CREATED',f'{title} · {scope}')
     return cid
 
 def campaign_view(db,user):
@@ -142,13 +180,15 @@ def campaign_view(db,user):
     ws=user['workspace']
     has_ext={r[1] for r in db.execute('PRAGMA table_info(campaign)')}
     ext=',query_offset,include_subclasses' if {'query_offset','include_subclasses'}<=has_ext else ',0 AS query_offset,0 AS include_subclasses'
-    rows=[dict(r) for r in db.execute(f'''SELECT id,title,sector,region,source,limit_count{ext},created,state,found,added,message,attempts,
+    city_col=',city' if 'city' in has_ext else ",'' AS city"
+    rows=[dict(r) for r in db.execute(f'''SELECT id,title,sector,region{city_col},source,limit_count{ext},created,state,found,added,message,attempts,
         (SELECT count(*) FROM research_input i JOIN job j ON j.workspace=i.workspace AND j.lead=i.lead_id AND j.kind='research'
           WHERE i.workspace=c.workspace AND i.campaign_id=c.id AND j.state='DONE') analysed
         FROM campaign c WHERE workspace=? ORDER BY created DESC,rowid DESC LIMIT 40''',(ws,))]
     heartbeat=db.execute('SELECT mode,state,updated FROM worker_heartbeat WHERE workspace=?',(ws,)).fetchone()
     return {'profile':get_profile(db,ws),'campaigns':rows,'worker':dict(heartbeat) if heartbeat else None,
-            'sectors':[{'id':k,'name':v[0]} for k,v in SECTORS.items()],'regions':list(REGIONS),'default_region':REGION}
+            'sectors':[{'id':k,'name':v[0]} for k,v in SECTORS.items()],'regions':list(REGIONS),
+            'cities':{r:list(c.keys()) for r,c in OSM_CITIES.items()},'default_region':REGION}
 
 def heartbeat(db,workspace,mode,state,now):
     with db:
@@ -234,12 +274,24 @@ FIXTURES={
  'HOSPITALITY':_make_fixtures('hotel','Hotel',['Fictional hotel; reception handles reservation enquiries.','Fictional hotel; booking system details are unknown.']),
 }
 
-def make_overpass_query(sector,count,region=REGION):
-    """Build bounded Overpass QL query using strictly enumerated OSM tags & ISO3166-2 region codes."""
+def make_overpass_query(sector,count,region=REGION,city=''):
+    """Build bounded Overpass QL query using strictly enumerated OSM tags, ISO3166-2 codes, or curated city bboxes."""
     if sector not in OSM_TAGS: raise ValueError('Unsupported sector')
     if region not in OSM_REGIONS: raise ValueError('Unsupported region')
     if type(count) is not int or not 1<=count<=20: raise ValueError('Invalid limit')
-    k,v=OSM_TAGS[sector]; iso=OSM_REGIONS[region]
+    k,v=OSM_TAGS[sector]
+    city=(city or '').strip() if isinstance(city,str) else ''
+    if city:
+        bbox=OSM_CITIES.get(region,{}).get(city)
+        if not bbox: raise ValueError('Unsupported city for selected region')
+        s,w,n,e=bbox
+        return f'''[out:json][timeout:25];
+(
+  node["{k}"="{v}"]["name"]({s},{w},{n},{e});
+  way["{k}"="{v}"]["name"]({s},{w},{n},{e});
+);
+out tags {count};'''
+    iso=OSM_REGIONS[region]
     return f'''[out:json][timeout:25];
 area["ISO3166-2"="{iso}"][admin_level="4"]->.a;
 (
@@ -248,7 +300,7 @@ area["ISO3166-2"="{iso}"][admin_level="4"]->.a;
 );
 out tags {count};'''
 
-def parse_overpass(payload,sector,count,region=REGION):
+def parse_overpass(payload,sector,count,region=REGION,city=''):
     """Extract org-level metadata only; explicitly drops phone, email, and personal contact tags."""
     results={}
     for elem in payload.get('elements',[]):
@@ -261,7 +313,7 @@ def parse_overpass(payload,sector,count,region=REGION):
         key=f'{etype}/{eid}'
         url=f'https://www.openstreetmap.org/{key}'
         parts=[f'OpenStreetMap label: {name}. Category: {SECTORS[sector][0]} in {region}.']
-        area=str(tags.get('addr:city') or tags.get('addr:district') or tags.get('addr:suburb') or '').strip()
+        area=str(tags.get('addr:city') or tags.get('addr:district') or tags.get('addr:suburb') or city or '').strip()
         if area and len(area)<=100:
             parts.append(f'Area: {area}.')
         website=str(tags.get('website') or tags.get('contact:website') or '').strip()
@@ -280,12 +332,13 @@ def discover(campaign):
     if campaign['source']=='DEMO':
         return [{'id':i,'name':n,'url':'','evidence':e} for i,n,e in FIXTURES[campaign['sector']][:campaign['limit_count']]]
     region=campaign['region'] if campaign['region'] in REGIONS else REGION
+    keys=campaign.keys() if hasattr(campaign,'keys') else campaign
     if campaign['source']=='OVERPASS':
-        ql=make_overpass_query(campaign['sector'],campaign['limit_count'],region=region)
+        city=campaign['city'] if 'city' in keys and campaign['city'] else ''
+        ql=make_overpass_query(campaign['sector'],campaign['limit_count'],region=region,city=city)
         payload=request_json(OVERPASS,data=urlencode({'data':ql}).encode('utf-8'),
             headers={'User-Agent':USER_AGENT,'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},timeout=35)
-        return parse_overpass(payload,campaign['sector'],campaign['limit_count'],region=region)
-    keys=campaign.keys() if hasattr(campaign,'keys') else campaign
+        return parse_overpass(payload,campaign['sector'],campaign['limit_count'],region=region,city=city)
     offset=campaign['query_offset'] if 'query_offset' in keys else 0
     include_sub=bool(campaign['include_subclasses']) if 'include_subclasses' in keys else False
     query=make_query(campaign['sector'],campaign['limit_count'],region=region,offset=offset,include_subclasses=include_sub)
