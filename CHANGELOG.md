@@ -2,6 +2,12 @@
 
 All notable releases of **LEAD PRO MAX** by **MOMO IT TECHNOLOGIES**.
 
+## Phase 19 — 2026-12-21
+- **Campaign retry (`POST /api/campaign-retry`):** Added manager-only **Retry campaign** button on errored discovery campaigns (`research.retry_campaign()`), respecting the single-pending-per-source guard and recording an immutable `CAMPAIGN_REQUEUED` audit entry.
+- **Overpass diagnostics & transient error guidance:** Added `python worker.py --diagnose --check-overpass` (minimal 1-result Vijayawada bbox probe) and classified `HTTP 502`/`503`/`504` as `UPSTREAM_GATEWAY` with actionable retry/bbox guidance.
+- **Lead intelligence source filter & DNC badge:** Added `#board-source-filter` (`OpenStreetMap`, `Wikidata`, `CSV import`, `Manual intake`, `Synthetic`) and surfaced `Possible DNC match` warning badges directly on Kanban cards.
+- **Health endpoint version:** Bumped `GET /api/health` to `19.0`.
+
 ## Phase 18 — 2026-12-21
 - **Curated city bounding-box Overpass discovery (`OSM_CITIES`):** Added strictly enumerated city/hub bounding boxes across all 5 supported states (`Visakhapatnam`, `Vijayawada`, `Tirupati`, `Guntur`, `Kadapa`, `Hyderabad`, `Warangal`, `Bengaluru`, `Mysuru`, `Mangaluru`, `Chennai`, `Coimbatore`, `Madurai`, `Mumbai`, `Pune`, `Nagpur`). Replaces slow full-state `admin_level="4"` scans with fast spatial-index bbox queries while preserving zero arbitrary QL injection. Added idempotent `campaign.city` migration.
 - **Inline CSV dry-run preview modal:** Dry-run preview now stays inside the modal showing structured chips & lists (`Ready to import`, `Skipped fuzzy duplicates`, `Blocked — DNC`, `Row errors`) with **Edit CSV** and one-click **Confirm & import N rows**.

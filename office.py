@@ -233,7 +233,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,payload,mime,extra_headers={'ETag':etag,'Cache-Control':'no-cache'})
             return self.respond(200,payload,mime)
         if self.path=='/api/health':
-            return self.respond(200,{'ok':True,'version':'18.0','outreach_enabled':False})
+            return self.respond(200,{'ok':True,'version':'19.0','outreach_enabled':False})
         try: path=urlsplit(self.path)
         except ValueError: return self.respond(400,{'error':'Invalid request path'})
         valid_sections={'/api/section/'+s for s in ('bootstrap','leads','research','qualification','workstation','email','sales','activity','team')}
@@ -393,6 +393,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(200,res)
                 elif self.path=='/api/research-retry':
                     research.retry_research(db,user,data['lead'])
+                elif self.path=='/api/campaign-retry':
+                    research.retry_campaign(db,user,data['campaign'])
                 elif self.path=='/api/manual-lead':
                     research.manual_lead(db,user,data['name'],data['synthetic'],data['source_ref'],data['evidence'])
                 elif self.path=='/api/ai-feedback':

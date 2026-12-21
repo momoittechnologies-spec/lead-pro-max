@@ -467,6 +467,20 @@ def retry_research(db,user,lead):
         db.execute('UPDATE research_input SET attempts=0 WHERE workspace=? AND lead_id=?',(user['workspace'],lead))
         identity.audit(db,user,'RESEARCH_REQUEUED','Failed research queued for retry',lead)
 
+def retry_campaign(db,user,campaign_id):
+    """Re-queue an errored discovery campaign (managers only, respects 1-pending-per-source guard)."""
+    if user['role'] not in identity.MANAGERS: raise PermissionError()
+    if not isinstance(campaign_id,str) or not campaign_id.strip(): raise ValueError('Invalid campaign id')
+    cid=campaign_id.strip()
+    ws=user['workspace']
+    with db:
+        row=db.execute('SELECT id,title,source,state FROM campaign WHERE workspace=? AND id=?',(ws,cid)).fetchone()
+        if not row or row['state']!='ERROR': raise ValueError('Only failed campaigns can be retried')
+        if db.execute("SELECT 1 FROM campaign WHERE workspace=? AND source=? AND state IN ('QUEUED','RUNNING')",(ws,row['source'])).fetchone():
+            raise ValueError('Another campaign for this source is already pending')
+        db.execute("UPDATE campaign SET state='QUEUED',token=NULL,expires=NULL,attempts=0,message='' WHERE workspace=? AND id=?",(ws,cid))
+        identity.audit(db,user,'CAMPAIGN_REQUEUED',f"{row['title']} ({row['source']}) queued for retry")
+
 def manual_lead(db,user,name,synthetic,source_ref,evidence):
     """Operator-entered organisation record with provenance (no personal contacts)."""
     if user['role'] not in identity.MANAGERS|{'EXECUTIVE'}: raise PermissionError()

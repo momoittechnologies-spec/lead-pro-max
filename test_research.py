@@ -298,3 +298,21 @@ class Research(unittest.TestCase):
         old.commit()
         office.ensure_columns(old)
         self.assertEqual(old.execute("SELECT city FROM campaign WHERE id='c17'").fetchone()[0],'')
+
+    def test_phase19_campaign_retry_and_gateway_error(self):
+        from urllib.error import HTTPError
+        import io
+        err502=HTTPError('https://overpass-api.de/api/interpreter',502,'Bad Gateway',{},io.BytesIO(b''))
+        self.assertEqual(worker.error_code(err502),'UPSTREAM_GATEWAY')
+        self.assertIn('city/hub bounding box',worker.error_message(err502))
+        cid=research.create_campaign(self.db,self.manager,'Retry OSM','HEALTHCARE','OVERPASS',3,'Andhra Pradesh',city='Vijayawada')
+        claimed=research.claim_campaign(self.db,'demo',('WIKIDATA','OVERPASS'),1)
+        self.assertTrue(research.finish_campaign(self.db,'demo',claimed['token'],[],2,worker.error_message(err502)))
+        with self.assertRaises(PermissionError):
+            research.retry_campaign(self.db,self.hr,cid)
+        research.retry_campaign(self.db,self.manager,cid)
+        row=self.db.execute('SELECT state,attempts,message FROM campaign WHERE id=?',(cid,)).fetchone()
+        self.assertEqual((row['state'],row['attempts'],row['message']),('QUEUED',0,''))
+        # Cannot retry a non-ERROR campaign.
+        with self.assertRaises(ValueError):
+            research.retry_campaign(self.db,self.manager,cid)

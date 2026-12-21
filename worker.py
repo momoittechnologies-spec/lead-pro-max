@@ -19,7 +19,10 @@ def office_open(now=None):
     return 9<=local.hour<17
 
 def error_code(exc):
-    if isinstance(exc, HTTPError): return 'RATE_LIMITED' if exc.code==429 else 'HTTP_ERROR'
+    if isinstance(exc, HTTPError):
+        if exc.code==429: return 'RATE_LIMITED'
+        if exc.code in (502,503,504): return 'UPSTREAM_GATEWAY'
+        return 'HTTP_ERROR'
     if isinstance(exc, TimeoutError): return 'TIMEOUT'
     if isinstance(exc, URLError): return 'UNAVAILABLE'
     msg=str(exc)
@@ -32,12 +35,13 @@ def error_message(exc):
     # Do not save raw web responses, prompts or credentials.
     if isinstance(exc, HTTPError):
         if exc.code==429: return 'Endpoint rate-limited (HTTP 429). Wait and retry later.'
+        if exc.code in (502,503,504): return f'Endpoint gateway temporarily unavailable (HTTP {exc.code}). Retry shortly or narrow to a city/hub bounding box.'
         return f'Endpoint returned HTTP {exc.code}. Review before retrying.'
-    if isinstance(exc, (URLError,TimeoutError)): return 'Endpoint unavailable or timed out. Review before retrying.'
+    if isinstance(exc, (URLError,TimeoutError)): return 'Endpoint unavailable or timed out. Retry shortly or narrow to a city/hub bounding box.'
     if 'THINK_LEAK' in str(exc): return 'Model leaked thinking tags (THINK_LEAK). Check Ollama version.'
     return 'Response failed validation or processing. Review before retrying.'
 
-def diagnose(check_live=False):
+def diagnose(check_live=False, check_overpass=False):
     """Read-only environment preflight check for Windows/Python/SQLite/Ollama."""
     import sys, tempfile
     from urllib.request import Request, urlopen
@@ -90,6 +94,18 @@ def diagnose(check_live=False):
             checks.append(('wikidata_live', False, detail))
         except Exception as exc:
             checks.append(('wikidata_live', False, type(exc).__name__))
+    if check_overpass:
+        try:
+            ql=research.make_overpass_query('HEALTHCARE',1,'Andhra Pradesh','Vijayawada')
+            from urllib.parse import urlencode
+            research.request_json(research.OVERPASS,data=urlencode({'data':ql}).encode('utf-8'),
+                headers={'User-Agent':research.USER_AGENT,'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},timeout=15)
+            checks.append(('overpass_live', True, 'reachable (Vijayawada bbox)'))
+        except HTTPError as exc:
+            detail=f'HTTP {exc.code} (rate-limited; retry later)' if exc.code==429 else (f'HTTP {exc.code} (transient upstream gateway outage)' if exc.code in (502,503,504) else f'HTTP {exc.code}')
+            checks.append(('overpass_live', False, detail))
+        except Exception as exc:
+            checks.append(('overpass_live', False, type(exc).__name__))
     ok=True
     for name,passed,detail in checks:
         mark='OK' if passed else 'FAIL'
@@ -182,10 +198,11 @@ def main():
     parser.add_argument('--after-hours-demo',action='store_true',help='Allow synthetic processing outside office hours')
     parser.add_argument('--diagnose',action='store_true',help='Run read-only environment & Ollama preflight checks')
     parser.add_argument('--check-live',action='store_true',help='With --diagnose, also verify Wikidata SPARQL connectivity')
+    parser.add_argument('--check-overpass',action='store_true',help='With --diagnose, also verify OpenStreetMap Overpass connectivity (Vijayawada bbox)')
     parser.add_argument('--smoke-ai',action='store_true',help='Run read-only fictional smoke tests against local Ollama qwen3:4b')
     args=parser.parse_args()
     if args.diagnose:
-        raise SystemExit(diagnose(check_live=args.check_live))
+        raise SystemExit(diagnose(check_live=args.check_live,check_overpass=args.check_overpass))
     if args.smoke_ai:
         raise SystemExit(smoke_ai())
     if args.mode=='live' and args.after_hours_demo: parser.error('Live mode must follow office hours')
