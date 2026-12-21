@@ -159,4 +159,37 @@ class Infrastructure(unittest.TestCase):
         stream.close()
         self.assertIn('hello windowless',(log_dir/'portal.log').read_text(encoding='utf-8'))
 
+    def test_concurrent_connect_migrations_are_race_free(self):
+        import contextlib, sqlite3, threading, office
+        legacy_path = self.root / 'legacy_race.sqlite'
+        schema_16 = (
+            (office.ROOT / 'schema.sql').read_text(encoding='utf-8')
+            .replace("'DEMO','WIKIDATA','OVERPASS'", "'DEMO','WIKIDATA'")
+            .replace(" city TEXT NOT NULL DEFAULT '',\n", '')
+        )
+        with contextlib.closing(sqlite3.connect(legacy_path)) as con:
+            con.executescript(schema_16)
+            con.execute("INSERT INTO workspace VALUES('demo','MOMO')")
+            con.execute("INSERT INTO campaign(workspace,id,title,sector,region,source,limit_count,profile,created) VALUES('demo','c1','Legacy','HEALTHCARE','Andhra Pradesh','WIKIDATA',5,'{}',1)")
+            con.commit()
+        barrier = threading.Barrier(4)
+        errors = []
+        def worker_open():
+            try:
+                barrier.wait(timeout=5)
+                db = office.connect(legacy_path)
+                try:
+                    self.assertEqual(db.execute('SELECT count(*) FROM campaign').fetchone()[0], 1)
+                finally:
+                    db.close()
+            except BaseException as exc:
+                errors.append(exc)
+        threads = [threading.Thread(target=worker_open) for _ in range(4)]
+        for t in threads: t.start()
+        for t in threads: t.join(timeout=15)
+        self.assertEqual(errors, [], f'Concurrent migration errors: {errors}')
+        with contextlib.closing(sqlite3.connect(legacy_path)) as con:
+            self.assertEqual(con.execute("SELECT city FROM campaign WHERE id='c1'").fetchone()[0], '')
+            self.assertIsNone(con.execute('PRAGMA foreign_key_check').fetchone())
+
 if __name__=='__main__':unittest.main()

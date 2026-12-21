@@ -46,13 +46,24 @@ def ensure_columns(db):
         ('campaign','city',"TEXT NOT NULL DEFAULT ''"),
         ('sales_handover','superseded_by_cycle','INTEGER NOT NULL DEFAULT 0 CHECK(superseded_by_cycle IN (0,1))'),
     ]
-    for table,col,definition in migrations:
-        cols={r[1] for r in db.execute(f'PRAGMA table_info({table})')}
-        if col not in cols:
-            db.execute(f'ALTER TABLE {table} ADD COLUMN {col} {definition}')
-            if (table,col)==('sales_handover','superseded_by_cycle'):
-                db.execute('DROP INDEX IF EXISTS one_active_handover')
-                db.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_active_handover ON sales_handover(workspace,lead_id) WHERE status IN ('PENDING','ACCEPTED') AND superseded_by_cycle=0")
+    started_tx = False
+    if not db.in_transaction:
+        db.execute('BEGIN IMMEDIATE')
+        started_tx = True
+    try:
+        for table,col,definition in migrations:
+            cols={r[1] for r in db.execute(f'PRAGMA table_info({table})')}
+            if col not in cols:
+                db.execute(f'ALTER TABLE {table} ADD COLUMN {col} {definition}')
+                if (table,col)==('sales_handover','superseded_by_cycle'):
+                    db.execute('DROP INDEX IF EXISTS one_active_handover')
+                    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_active_handover ON sales_handover(workspace,lead_id) WHERE status IN ('PENDING','ACCEPTED') AND superseded_by_cycle=0")
+        if started_tx:
+            db.commit()
+    except BaseException:
+        if started_tx and db.in_transaction:
+            db.rollback()
+        raise
 
 def migrate_overpass_source(db):
     """Idempotently widen CHECK(source IN ('DEMO','WIKIDATA')) to include 'OVERPASS'."""
@@ -63,6 +74,11 @@ def migrate_overpass_source(db):
     db.execute('PRAGMA foreign_keys=OFF')
     db.execute('BEGIN IMMEDIATE')
     try:
+        # Re-check under write lock so concurrent startups cannot both rebuild campaign.
+        row = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='campaign'").fetchone()
+        if not row or "'OVERPASS'" in (row[0] or ''):
+            db.rollback()
+            return
         cols_c = [r[1] for r in db.execute('PRAGMA table_info(campaign)')]
         c_list = ','.join(cols_c)
         db.execute('''CREATE TABLE campaign_new (
@@ -107,15 +123,31 @@ def migrate_overpass_source(db):
 def connect(path):
     db = sqlite3.connect(path, timeout=10.0)
     db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys=ON")
-    db.execute("PRAGMA busy_timeout=10000")
-    if str(path) != ':memory:':
-        db.execute("PRAGMA journal_mode=WAL")
-        db.execute("PRAGMA synchronous=FULL")
-    db.executescript((ROOT / "schema.sql").read_text(encoding='utf-8'))
-    ensure_columns(db)
-    migrate_overpass_source(db)
-    return db
+    try:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA busy_timeout=10000")
+        schema_sql = (ROOT / "schema.sql").read_text(encoding='utf-8')
+        for attempt in range(20):
+            try:
+                if str(path) != ':memory:':
+                    db.execute("PRAGMA journal_mode=WAL")
+                    db.execute("PRAGMA synchronous=FULL")
+                db.executescript(schema_sql)
+                ensure_columns(db)
+                migrate_overpass_source(db)
+                break
+            except sqlite3.OperationalError as exc:
+                if db.in_transaction:
+                    db.rollback()
+                msg = str(exc).lower()
+                if ('locked' in msg or 'busy' in msg) and attempt < 19:
+                    time.sleep(0.05 * (attempt + 1))
+                    continue
+                raise
+        return db
+    except BaseException:
+        db.close()
+        raise
 
 def seed(db):
     with db:

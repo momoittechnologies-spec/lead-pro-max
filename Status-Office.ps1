@@ -26,6 +26,6 @@ foreach ($log in @("portal.log", "bridge.log")) {
   $p = Join-Path $Root ".data\logs\$log"
   if (Test-Path $p) {
     Write-Host "  --- $log ---"
-    Get-Content $p -Tail 5 | ForEach-Object { Write-Host "    $_" }
+    Get-Content $p -Encoding UTF8 -Tail 5 | ForEach-Object { Write-Host "    $_" }
   }
 }
