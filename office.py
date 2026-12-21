@@ -1,6 +1,8 @@
 """Local development only. No cloud or outreach credentials required."""
-import json, sqlite3, time, uuid, getpass, hmac
+import csv, io, json, sqlite3, threading, time, uuid, getpass, hmac
+from contextlib import contextmanager
 from http.cookies import SimpleCookie
+import backup
 import identity
 import research
 import qualification
@@ -9,17 +11,41 @@ import emaildesk
 import salesdesk
 import commandcentre
 from urllib.parse import urlsplit, parse_qs
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 
+def _reject_json_constant(token):
+    raise ValueError(f'Invalid JSON constant: {token}')
+
+def ensure_columns(db):
+    migrations=[
+        ('member','must_change_password','INTEGER NOT NULL DEFAULT 0 CHECK(must_change_password IN (0,1))'),
+        ('session','last_seen','INTEGER'),
+        ('lead','created_at','INTEGER'),
+        ('campaign','query_offset','INTEGER NOT NULL DEFAULT 0 CHECK(query_offset BETWEEN 0 AND 500)'),
+        ('campaign','include_subclasses','INTEGER NOT NULL DEFAULT 0 CHECK(include_subclasses IN (0,1))'),
+        ('sales_handover','superseded_by_cycle','INTEGER NOT NULL DEFAULT 0 CHECK(superseded_by_cycle IN (0,1))'),
+    ]
+    for table,col,definition in migrations:
+        cols={r[1] for r in db.execute(f'PRAGMA table_info({table})')}
+        if col not in cols:
+            db.execute(f'ALTER TABLE {table} ADD COLUMN {col} {definition}')
+            if (table,col)==('sales_handover','superseded_by_cycle'):
+                db.execute('DROP INDEX IF EXISTS one_active_handover')
+                db.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_active_handover ON sales_handover(workspace,lead_id) WHERE status IN ('PENDING','ACCEPTED') AND superseded_by_cycle=0")
+
 def connect(path):
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, timeout=10.0)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
-    db.execute("PRAGMA busy_timeout=5000")
-    db.executescript((ROOT / "schema.sql").read_text())
+    db.execute("PRAGMA busy_timeout=10000")
+    if str(path) != ':memory:':
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=FULL")
+    db.executescript((ROOT / "schema.sql").read_text(encoding='utf-8'))
+    ensure_columns(db)
     return db
 
 def seed(db):
@@ -42,7 +68,62 @@ def complete(db, workspace, token, result, now):
           WHERE workspace=? AND state='RUNNING' AND token=? AND expires>?""",
           (result,workspace,token,now)).rowcount == 1
 
+def _csv_cell(value):
+    s='' if value is None else str(value)
+    if s and s[0] in ('=','+','-','@','\t','\r'):
+        return "'"+s
+    return s
+
+def _export_pipeline_csv(db,user):
+    leads=identity.board(db,user)
+    qual=qualification.view(db,user,leads)['items']
+    sales=salesdesk.view(db,user)
+    deals_by_lead={}
+    if sales:
+        for d in sales['deals']:
+            deals_by_lead[d['lead_id']]=d
+    buf=io.StringIO(newline='')
+    writer=csv.writer(buf)
+    writer.writerow(['lead_id','name','source','stage','permission','qualification_status','score','deal_stage','forecast_inr','won_inr'])
+    for l in leads:
+        qitem=qual.get(l['id'],{})
+        deal=deals_by_lead.get(l['id'])
+        writer.writerow([_csv_cell(v) for v in (
+            l['id'],l['name'],l['source'],l['stage'],l['permission'],
+            qitem.get('status',''),qitem.get('review',{}).get('score','') if qitem.get('review') else '',
+            deal['stage'] if deal else '',
+            f"{deal['forecast_minor']/100:.2f}" if deal else '',
+            f"{deal['closed_amount_minor']/100:.2f}" if deal and deal['stage']=='WON' else '',
+        )])
+    return buf.getvalue().encode('utf-8')
+
 class Handler(BaseHTTPRequestHandler):
+    timeout = 15
+
+    @contextmanager
+    def open_db(self):
+        path = getattr(self.server, 'db_path', None)
+        if path is not None:
+            conn = connect(path)
+            try:
+                yield conn
+            finally:
+                conn.close()
+        else:
+            lock = getattr(self.server, 'db_lock', None)
+            if lock is None:
+                yield self.server.db
+            else:
+                with lock:
+                    yield self.server.db
+
+    def limiter(self):
+        lim = getattr(self.server, 'login_limiter', None)
+        if lim is None:
+            lim = identity.LoginLimiter()
+            self.server.login_limiter = lim
+        return lim
+
     def guard(self, mutation=False):
         if self.headers.get('Host') not in ('127.0.0.1:8765','localhost:8765'): return False
         if mutation and self.headers.get('Origin') not in ('http://127.0.0.1:8765','http://localhost:8765'): return False
@@ -54,7 +135,7 @@ class Handler(BaseHTTPRequestHandler):
             return c['lpm'].value if 'lpm' in c else ''
         except Exception: return ''
 
-    def respond(self, status, obj, mime='application/json', cookie=None):
+    def respond(self, status, obj, mime='application/json', cookie=None, extra_headers=None):
         body=json.dumps(obj).encode() if mime=='application/json' else obj
         self.send_response(status)
         self.send_header('Content-Type',mime)
@@ -62,7 +143,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control','no-store')
         self.send_header('X-Content-Type-Options','nosniff')
         self.send_header('X-Frame-Options','DENY')
+        self.send_header('Referrer-Policy','no-referrer')
+        self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()')
         self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        if extra_headers:
+            for k,v in extra_headers.items(): self.send_header(k,v)
         if cookie: self.send_header('Set-Cookie',cookie)
         self.end_headers(); self.wfile.write(body)
 
@@ -70,141 +155,277 @@ class Handler(BaseHTTPRequestHandler):
         if not self.guard(): return self.respond(403,{'error':'Forbidden'})
         files={'/':('index.html','text/html; charset=utf-8'),'/logo.png':('logo.png','image/png'),'/app.js':('app.js','text/javascript; charset=utf-8'),'/style.css':('style.css','text/css; charset=utf-8')}
         if self.path in files:
-            name,mime=files[self.path]; return self.respond(200,(ROOT/name).read_bytes(),mime)
+            name,mime=files[self.path]; payload=(ROOT/name).read_bytes()
+            if name in ('logo.png','style.css','app.js'):
+                import hashlib
+                etag='"'+hashlib.sha256(payload).hexdigest()[:16]+'"'
+                if self.headers.get('If-None-Match')==etag:
+                    self.send_response(304); self.send_header('ETag',etag); self.send_header('Cache-Control','no-cache'); self.end_headers(); return
+                return self.respond(200,payload,mime,extra_headers={'ETag':etag,'Cache-Control':'no-cache'})
+            return self.respond(200,payload,mime)
         try: path=urlsplit(self.path)
         except ValueError: return self.respond(400,{'error':'Invalid request path'})
-        if self.path!='/api/office' and path.path!='/api/command-centre': return self.respond(404,{'error':'Not found'})
-        db=self.server.db; user=identity.authenticate(db,self.token())
-        if not user: return self.respond(401,{'error':'Sign in required'})
-        if path.path=='/api/command-centre':
-            if user['role']!='CEO': return self.respond(403,{'error':'Forbidden'})
-            try:
-                params=parse_qs(path.query,keep_blank_values=True,strict_parsing=True,max_num_fields=2)
-                if set(params)-{'source','days'} or any(len(v)!=1 for v in params.values()):
-                    raise ValueError()
-                days=params.get('days',['30'])[0]
-                if days not in ('7','30','90'): raise ValueError()
-                report=commandcentre.view(db,user,params.get('source',['ORG'])[0],int(days))
-            except ValueError:
-                return self.respond(400,{'error':'Invalid reporting filters'})
-            return self.respond(200,report)
-        leads=identity.board(db,user)
-        ids={r['id'] for r in leads}
-        activity=[] if user['role']=='HR' else [dict(r) for r in db.execute('''SELECT a.lead_id,a.event,a.detail,a.created,m.name actor FROM activity a
-           JOIN member m ON m.workspace=a.workspace AND m.id=a.actor WHERE a.workspace=? ORDER BY a.id DESC LIMIT 100''',(user['workspace'],)) if (r['lead_id'] in ids or (r['lead_id'] is None and user['role']=='CEO')) and (user['role'] in identity.MANAGERS or not r['event'].startswith('SALES_'))]
-        return self.respond(200,{'user':dict(user),'leads':leads,'team':identity.team(db,user),'activity':activity,'research':research.campaign_view(db,user),'reports':research.reports(db,user,leads),'qualification':qualification.view(db,user,leads),'workstation':workstation.view(db,user),'email':emaildesk.view(db,user),'sales':salesdesk.view(db,user)})
+        valid_sections={'/api/section/'+s for s in ('bootstrap','leads','research','qualification','workstation','email','sales','activity','team')}
+        if self.path!='/api/office' and path.path!='/api/command-centre' and path.path!='/api/export/pipeline.csv' and path.path not in valid_sections: return self.respond(404,{'error':'Not found'})
+        with self.open_db() as db:
+            user=identity.authenticate(db,self.token())
+            if not user: return self.respond(401,{'error':'Sign in required'})
+            if path.path=='/api/export/pipeline.csv':
+                if user['role'] not in {'CEO','HEAD'} or path.query: return self.respond(403 if user['role'] not in {'CEO','HEAD'} else 400,{'error':'Forbidden' if user['role'] not in {'CEO','HEAD'} else 'Invalid export request'})
+                csv_bytes=_export_pipeline_csv(db,user)
+                with db: identity.audit(db,user,'EXPORT_PIPELINE_CSV','Exported redacted pipeline summary CSV')
+                return self.respond(200,csv_bytes,'text/csv; charset=utf-8',extra_headers={'Content-Disposition':'attachment; filename="lpm-pipeline-redacted.csv"'})
+            if path.path=='/api/command-centre':
+                if user['role']!='CEO': return self.respond(403,{'error':'Forbidden'})
+                try:
+                    params=parse_qs(path.query,keep_blank_values=True,strict_parsing=True,max_num_fields=2)
+                    if set(params)-{'source','days'} or any(len(v)!=1 for v in params.values()):
+                        raise ValueError()
+                    days=params.get('days',['30'])[0]
+                    if days not in ('7','30','90'): raise ValueError()
+                    report=commandcentre.view(db,user,params.get('source',['ORG'])[0],int(days))
+                except ValueError:
+                    return self.respond(400,{'error':'Invalid reporting filters'})
+                return self.respond(200,report)
+            now_ts=int(time.time())
+            if path.path.startswith('/api/section/'):
+                sec=path.path.rsplit('/',1)[-1]
+                try:
+                    params=parse_qs(path.query,keep_blank_values=True,strict_parsing=True,max_num_fields=3)
+                    if set(params)-{'limit','offset','q'} or any(len(v)!=1 for v in params.values()):
+                        raise ValueError()
+                    limit=min(200,max(1,int(params.get('limit',['50'])[0])))
+                    offset=max(0,int(params.get('offset',['0'])[0]))
+                    qtext=params.get('q',[''])[0].strip().casefold()[:80]
+                except ValueError:
+                    return self.respond(400,{'error':'Invalid pagination filters'})
+                leads=identity.board(db,user)
+                if qtext:
+                    leads=[l for l in leads if qtext in l['name'].casefold() or qtext in l['source'].casefold()]
+                wp=identity.workspace_policy(db,user['workspace']) if user['role'] in {'CEO','HEAD'} else None
+                if sec=='bootstrap':
+                    return self.respond(200,{'as_of':now_ts,'user':dict(user),'workspace_policy':wp,'lead_count':len(leads)})
+                if sec=='leads':
+                    page=leads[offset:offset+limit]
+                    return self.respond(200,{'as_of':now_ts,'total':len(leads),'offset':offset,'limit':limit,'leads':page,'reports':research.reports(db,user,page)})
+                if sec=='research':
+                    return self.respond(200,{'as_of':now_ts,'research':research.campaign_view(db,user)})
+                if sec=='qualification':
+                    page=leads[offset:offset+limit]
+                    return self.respond(200,{'as_of':now_ts,'total':len(leads),'offset':offset,'limit':limit,'qualification':qualification.view(db,user,page)})
+                if sec=='workstation':
+                    return self.respond(200,{'as_of':now_ts,'workstation':workstation.view(db,user)})
+                if sec=='email':
+                    return self.respond(200,{'as_of':now_ts,'email':emaildesk.view(db,user)})
+                if sec=='sales':
+                    return self.respond(200,{'as_of':now_ts,'sales':salesdesk.view(db,user)})
+                if sec=='team':
+                    return self.respond(200,{'as_of':now_ts,'team':identity.team(db,user),'workspace_policy':wp})
+                # activity
+                if user['role']=='HR':
+                    acts=[]; total=0
+                elif user['role']=='CEO':
+                    total=db.execute('SELECT count(*) FROM activity WHERE workspace=?',(user['workspace'],)).fetchone()[0]
+                    acts=[dict(r) for r in db.execute('''SELECT a.lead_id,a.event,a.detail,a.created,m.name actor FROM activity a
+                        JOIN member m ON m.workspace=a.workspace AND m.id=a.actor WHERE a.workspace=? ORDER BY a.id DESC LIMIT ? OFFSET ?''',(user['workspace'],limit,offset))]
+                else:
+                    ids=sorted(r['id'] for r in leads)
+                    if not ids: acts=[]; total=0
+                    else:
+                        placeholders=','.join('?'*len(ids))
+                        sf='' if user['role'] in identity.MANAGERS else " AND a.event NOT LIKE 'SALES_%'"
+                        total=db.execute(f'SELECT count(*) FROM activity a WHERE a.workspace=? AND a.lead_id IN ({placeholders}){sf}',[user['workspace'],*ids]).fetchone()[0]
+                        acts=[dict(r) for r in db.execute(f'''SELECT a.lead_id,a.event,a.detail,a.created,m.name actor FROM activity a
+                            JOIN member m ON m.workspace=a.workspace AND m.id=a.actor WHERE a.workspace=? AND a.lead_id IN ({placeholders}){sf}
+                            ORDER BY a.id DESC LIMIT ? OFFSET ?''',[user['workspace'],*ids,limit,offset])]
+                return self.respond(200,{'as_of':now_ts,'total':total,'offset':offset,'limit':limit,'activity':acts})
+            leads=identity.board(db,user)
+            if user['role']=='HR':
+                activity=[]
+            elif user['role']=='CEO':
+                activity=[dict(r) for r in db.execute('''SELECT a.lead_id,a.event,a.detail,a.created,m.name actor FROM activity a
+                   JOIN member m ON m.workspace=a.workspace AND m.id=a.actor
+                   WHERE a.workspace=? ORDER BY a.id DESC LIMIT 100''',(user['workspace'],))]
+            else:
+                ids=sorted(r['id'] for r in leads)
+                if not ids:
+                    activity=[]
+                else:
+                    placeholders=','.join('?'*len(ids))
+                    sales_filter='' if user['role'] in identity.MANAGERS else " AND a.event NOT LIKE 'SALES_%'"
+                    activity=[dict(r) for r in db.execute(f'''SELECT a.lead_id,a.event,a.detail,a.created,m.name actor FROM activity a
+                       JOIN member m ON m.workspace=a.workspace AND m.id=a.actor
+                       WHERE a.workspace=? AND a.lead_id IN ({placeholders}){sales_filter}
+                       ORDER BY a.id DESC LIMIT 100''',[user['workspace'],*ids])]
+            wp=identity.workspace_policy(db,user['workspace']) if user['role'] in {'CEO','HEAD'} else None
+            payload={'as_of':now_ts,'user':dict(user),'workspace_policy':wp,'leads':leads,'team':identity.team(db,user),'activity':activity,'research':research.campaign_view(db,user),'reports':research.reports(db,user,leads),'qualification':qualification.view(db,user,leads),'workstation':workstation.view(db,user),'email':emaildesk.view(db,user),'sales':salesdesk.view(db,user)}
+        return self.respond(200,payload)
 
     def do_POST(self):
         if not self.guard(True): return self.respond(403,{'error':'Forbidden'})
-        db=self.server.db
         try:
             n=int(self.headers.get('Content-Length','0'))
             if not 0<n<=10000 or self.headers.get_content_type()!='application/json': raise ValueError('Invalid request.')
-            data=json.loads(self.rfile.read(n))
+            data=json.loads(self.rfile.read(n),parse_constant=_reject_json_constant)
             if not isinstance(data,dict): raise ValueError('Invalid request.')
-            if self.path=='/api/login':
-                # Simple local process-wide throttling. Production needs persistent limits.
-                if time.monotonic()<getattr(self.server,'retry_at',0): return self.respond(429,{'error':'Wait before retrying.'})
-                token=identity.login(db,data.get('username'),data.get('password'))
-                if not token:
-                    self.server.retry_at=time.monotonic()+2
-                    return self.respond(401,{'error':'Invalid credentials.'})
-                return self.respond(200,{'ok':True},cookie='lpm='+token+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800')
-            user=identity.authenticate(db,self.token())
-            if not user: return self.respond(401,{'error':'Sign in required'})
-            if not hmac.compare_digest(self.headers.get('X-CSRF',''),user['csrf']): raise PermissionError()
-            if self.path=='/api/logout':
-                with db: db.execute('DELETE FROM session WHERE token_hash=?',(identity.digest(self.token()),))
-                return self.respond(200,{'ok':True},cookie='lpm=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
-            if self.path=='/api/members':
-                if user['role'] not in {'CEO','HR'} or data.get('role')=='CEO' or (user['role']=='HR' and data.get('role')=='HR'): raise PermissionError()
-                with db:
-                    ident=identity.add_member(db,user['workspace'],data['username'],data['name'],data['role'],data['password'])
-                    identity.audit(db,user,'MEMBER_CREATED',ident)
-            elif self.path=='/api/member-active':
-                if type(data.get('active')) is not bool: raise ValueError('Invalid activity state.')
-                identity.set_active(db,user,data['member'],data['active'])
-            elif self.path=='/api/profile':
-                research.save_profile(db,user,data['company'],data['services'],data['ideal_client'])
-            elif self.path=='/api/campaign':
-                if data.get('source')=='WIKIDATA' and data.get('approve_public_source') is not True: raise PermissionError()
-                research.create_campaign(db,user,data['title'],data['sector'],data['source'],data['limit_count'])
-            elif self.path=='/api/research-retry':
-                research.retry_research(db,user,data['lead'])
-            elif self.path=='/api/qualification-policy':
-                qualification.save_policy(db,user,data['weights'],data['threshold'])
-            elif self.path=='/api/evidence':
-                qualification.add_evidence(db,user,data['lead'],data['signal'],data['origin'],data['source_ref'],data['excerpt'],data['attested'])
-            elif self.path=='/api/qualify':
-                qualification.review_lead(db,user,data['lead'],data['references'],data['note'])
-            elif self.path=='/api/handover':
-                qualification.handover(db,user,data['lead'],data['sales_id'],data['note'])
-            elif self.path=='/api/handover-resolve':
-                qualification.resolve_handover(db,user,data['lead'],data['action'],data['note'])
-            elif self.path=='/api/task-create':
-                workstation.create_task(db,user,data['lead'],data['kind'],data['title'],data['details'],data['due'])
-            elif self.path=='/api/task-reschedule':
-                workstation.reschedule(db,user,data['task'],data['due'],data['note'])
-            elif self.path=='/api/task-transition':
-                workstation.transition(db,user,data['task'],data['action'],data['note'])
-            elif self.path=='/api/interaction':
-                workstation.record_interaction(db,user,data['lead'],data['channel'],data['direction'],data['outcome'],data['happened'],data['note'],data['attested'])
-            elif self.path=='/api/email-campaign':
-                emaildesk.campaign_create(db,user,data['title'],data['service'],data['template'])
-            elif self.path=='/api/email-draft':
-                emaildesk.create_draft(db,user,data['campaign'],data['lead'],data['mode'])
-            elif self.path=='/api/email-edit':
-                emaildesk.edit(db,user,data['draft'],data['revision'],data['subject'],data['body'],data['note'])
-            elif self.path=='/api/email-transition':
-                emaildesk.transition(db,user,data['draft'],data['revision'],data['action'],data['note'],data.get('attested',False))
-            elif self.path=='/api/email-schedule':
-                emaildesk.schedule(db,user,data['draft'],data['revision'],data['due'],data['note'])
-            elif self.path=='/api/email-reply':
-                emaildesk.record_reply(db,user,data['draft'],data['classification'],data['stop'],data['happened'],data['note'],data['attested'])
-            elif self.path=='/api/sales-requirement':
-                salesdesk.add_requirement(db,user,data['deal'],data['kind'],data['detail'],data['source'],data['attested'])
-            elif self.path=='/api/sales-requirement-archive':
-                salesdesk.archive_requirement(db,user,data['deal'],data['requirement'],data['note'])
-            elif self.path=='/api/sales-meeting-create':
-                salesdesk.meeting_create(db,user,data['deal'],data['kind'],data['due'],data['duration'],data['agenda'])
-            elif self.path=='/api/sales-meeting-change':
-                salesdesk.meeting_change(db,user,data['deal'],data['meeting'],data['action'],data['note'],data.get('due'),data.get('attested',False))
-            elif self.path=='/api/sales-proposal':
-                salesdesk.proposal_create(db,user,data['deal'],data['expected'],data['title'],data['scope'],data['terms'],data['amount'],data['valid_until'])
-            elif self.path=='/api/sales-proposal-transition':
-                salesdesk.proposal_transition(db,user,data['deal'],data['proposal'],data['action'],data['note'],data.get('attested',False))
-            elif self.path=='/api/sales-negotiation':
-                salesdesk.negotiation(db,user,data['deal'],data['proposal'],data['note'],data['source'],data['attested'])
-            elif self.path=='/api/sales-close-request':
-                salesdesk.request_close(db,user,data['deal'],data['outcome'],data['proposal'],data['reason'],data['source'],data['note'],data['attested'])
-            elif self.path=='/api/sales-close-review':
-                salesdesk.review_close(db,user,data['deal'],data['request'],data['action'],data['note'],data.get('attested',False))
-            elif self.path=='/api/assign':
-                identity.assign(db,user,data['lead'],data['member'],data['due'],data['reason'])
-            elif self.path=='/api/review':
-                identity.review(db,user,data['lead'],data['note'],data['stage'])
-            else: return self.respond(404,{'error':'Not found'})
+            with self.open_db() as db:
+                if self.path=='/api/login':
+                    lim=self.limiter()
+                    username=data.get('username','')
+                    if lim.wait_seconds(username)>0: return self.respond(429,{'error':'Too many attempts. Wait before retrying.'})
+                    token=identity.login(db,username,data.get('password'))
+                    if not token:
+                        lim.fail(username)
+                        return self.respond(401,{'error':'Invalid credentials.'})
+                    lim.succeed(username)
+                    return self.respond(200,{'ok':True},cookie='lpm='+token+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800')
+                user=identity.authenticate(db,self.token())
+                if not user: return self.respond(401,{'error':'Sign in required'})
+                if not hmac.compare_digest(self.headers.get('X-CSRF',''),user['csrf']): raise PermissionError()
+                if self.path=='/api/logout':
+                    with db:
+                        db.execute('DELETE FROM session WHERE token_hash=?',(identity.digest(self.token()),))
+                        identity.audit(db,user,'LOGOUT',user['name']+' signed out')
+                    return self.respond(200,{'ok':True},cookie='lpm=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
+                if self.path=='/api/change-password':
+                    identity.change_password(db,user,self.token(),data['current_password'],data['new_password'])
+                elif self.path=='/api/reset-password':
+                    identity.reset_password(db,user,data['member'],data['new_password'])
+                elif self.path=='/api/session-revoke':
+                    identity.revoke_sessions(db,user,self.token(),data.get('member'))
+                elif self.path=='/api/workspace-policy':
+                    identity.save_workspace_policy(db,user,data['require_two_person'],data.get('idle_timeout',identity.DEFAULT_IDLE_TIMEOUT))
+                elif self.path=='/api/members':
+                    if user['role'] not in {'CEO','HR'} or data.get('role')=='CEO' or (user['role']=='HR' and data.get('role')=='HR'): raise PermissionError()
+                    with db:
+                        ident=identity.add_member(db,user['workspace'],data['username'],data['name'],data['role'],data['password'],must_change=True)
+                        identity.audit(db,user,'MEMBER_CREATED',f"{data['name'].strip()} ({data['role']})")
+                elif self.path=='/api/member-active':
+                    if type(data.get('active')) is not bool: raise ValueError('Invalid activity state.')
+                    identity.set_active(db,user,data['member'],data['active'])
+                elif self.path=='/api/profile':
+                    research.save_profile(db,user,data['company'],data['services'],data['ideal_client'])
+                elif self.path=='/api/campaign':
+                    if data.get('source')=='WIKIDATA' and data.get('approve_public_source') is not True: raise PermissionError()
+                    research.create_campaign(db,user,data['title'],data['sector'],data['source'],data['limit_count'],
+                        region=data.get('region',research.REGION),
+                        query_offset=data.get('query_offset',0),
+                        include_subclasses=bool(data.get('include_subclasses',False)))
+                elif self.path=='/api/research-retry':
+                    research.retry_research(db,user,data['lead'])
+                elif self.path=='/api/manual-lead':
+                    research.manual_lead(db,user,data['name'],data['synthetic'],data['source_ref'],data['evidence'])
+                elif self.path=='/api/ai-feedback':
+                    research.ai_feedback(db,user,data['target_kind'],data['target_id'],data['rating'],data.get('note',''))
+                elif self.path=='/api/backup':
+                    if user['role']!='CEO': raise PermissionError()
+                    db_file=getattr(self.server,'db_path',None)
+                    if db_file is None or not Path(db_file).is_file():
+                        raise ValueError('Backup unavailable for in-memory database.')
+                    bdir=getattr(self.server,'backup_dir',Path(db_file).parent/'backups')
+                    try:
+                        created=backup.create(Path(db_file),Path(bdir),keep=7)
+                    except Exception as exc:
+                        with db:
+                            now_b=int(time.time())
+                            db.execute("INSERT INTO bridge_runtime(workspace,state,updated,backup_status,error) VALUES(?,'STOPPED',?,'ERROR','') ON CONFLICT(workspace) DO UPDATE SET updated=excluded.updated,backup_status='ERROR'",(user['workspace'],now_b))
+                            identity.audit(db,user,'BACKUP_FAILED',f'Manual backup failed ({type(exc).__name__})')
+                        raise ValueError('Backup failed. Check disk space and directory permissions.') from exc
+                    with db:
+                        now_b=int(time.time())
+                        db.execute("INSERT INTO bridge_runtime(workspace,state,updated,last_backup,backup_status,error) VALUES(?,'STOPPED',?,?,'OK','') ON CONFLICT(workspace) DO UPDATE SET updated=excluded.updated,last_backup=excluded.last_backup,backup_status='OK'",(user['workspace'],now_b,now_b))
+                        identity.audit(db,user,'BACKUP_CREATED',created.name)
+                    return self.respond(200,{'ok':True,'file':created.name})
+                elif self.path=='/api/qualification-policy':
+                    qualification.save_policy(db,user,data['weights'],data['threshold'])
+                elif self.path=='/api/evidence':
+                    qualification.add_evidence(db,user,data['lead'],data['signal'],data['origin'],data['source_ref'],data['excerpt'],data['attested'])
+                elif self.path=='/api/qualify':
+                    qualification.review_lead(db,user,data['lead'],data['references'],data['note'])
+                elif self.path=='/api/handover':
+                    qualification.handover(db,user,data['lead'],data['sales_id'],data['note'])
+                elif self.path=='/api/handover-resolve':
+                    qualification.resolve_handover(db,user,data['lead'],data['action'],data['note'])
+                elif self.path=='/api/opportunity-reopen':
+                    qualification.reopen_for_opportunity(db,user,data['lead'],data['reason'])
+                elif self.path=='/api/task-create':
+                    workstation.create_task(db,user,data['lead'],data['kind'],data['title'],data['details'],data['due'])
+                elif self.path=='/api/task-reschedule':
+                    workstation.reschedule(db,user,data['task'],data['due'],data['note'])
+                elif self.path=='/api/task-transition':
+                    workstation.transition(db,user,data['task'],data['action'],data['note'])
+                elif self.path=='/api/interaction':
+                    workstation.record_interaction(db,user,data['lead'],data['channel'],data['direction'],data['outcome'],data['happened'],data['note'],data['attested'])
+                elif self.path=='/api/email-campaign':
+                    emaildesk.campaign_create(db,user,data['title'],data['service'],data['template'])
+                elif self.path=='/api/email-draft':
+                    emaildesk.create_draft(db,user,data['campaign'],data['lead'],data['mode'])
+                elif self.path=='/api/email-edit':
+                    emaildesk.edit(db,user,data['draft'],data['revision'],data['subject'],data['body'],data['note'])
+                elif self.path=='/api/email-transition':
+                    emaildesk.transition(db,user,data['draft'],data['revision'],data['action'],data['note'],data.get('attested',False))
+                elif self.path=='/api/email-schedule':
+                    emaildesk.schedule(db,user,data['draft'],data['revision'],data['due'],data['note'])
+                elif self.path=='/api/email-reply':
+                    emaildesk.record_reply(db,user,data['draft'],data['classification'],data['stop'],data['happened'],data['note'],data['attested'])
+                elif self.path=='/api/sales-requirement':
+                    salesdesk.add_requirement(db,user,data['deal'],data['kind'],data['detail'],data['source'],data['attested'])
+                elif self.path=='/api/sales-requirement-archive':
+                    salesdesk.archive_requirement(db,user,data['deal'],data['requirement'],data['note'])
+                elif self.path=='/api/sales-meeting-create':
+                    salesdesk.meeting_create(db,user,data['deal'],data['kind'],data['due'],data['duration'],data['agenda'])
+                elif self.path=='/api/sales-meeting-change':
+                    salesdesk.meeting_change(db,user,data['deal'],data['meeting'],data['action'],data['note'],data.get('due'),data.get('attested',False))
+                elif self.path=='/api/sales-proposal':
+                    salesdesk.proposal_create(db,user,data['deal'],data['expected'],data['title'],data['scope'],data['terms'],data['amount'],data['valid_until'])
+                elif self.path=='/api/sales-proposal-transition':
+                    salesdesk.proposal_transition(db,user,data['deal'],data['proposal'],data['action'],data['note'],data.get('attested',False))
+                elif self.path=='/api/sales-negotiation':
+                    salesdesk.negotiation(db,user,data['deal'],data['proposal'],data['note'],data['source'],data['attested'])
+                elif self.path=='/api/sales-close-request':
+                    salesdesk.request_close(db,user,data['deal'],data['outcome'],data['proposal'],data['reason'],data['source'],data['note'],data['attested'])
+                elif self.path=='/api/sales-close-review':
+                    salesdesk.review_close(db,user,data['deal'],data['request'],data['action'],data['note'],data.get('attested',False))
+                elif self.path=='/api/assign':
+                    identity.assign(db,user,data['lead'],data['member'],data['due'],data['reason'])
+                elif self.path=='/api/review':
+                    identity.review(db,user,data['lead'],data['note'],data['stage'])
+                else: return self.respond(404,{'error':'Not found'})
             return self.respond(200,{'ok':True})
-        except PermissionError: return self.respond(403,{'error':'Action not permitted.'})
+        except PermissionError as exc:
+            msg=str(exc).strip()
+            return self.respond(403,{'error':msg if (msg and len(msg)<=160 and '\n' not in msg) else 'Action not permitted.'})
         except sqlite3.IntegrityError: return self.respond(409,{'error':'Record conflicts with existing data.'})
-        except (ValueError,TypeError,KeyError,AttributeError): return self.respond(400,{'error':'Invalid input. Check all fields and try again.'})
+        except ValueError as exc:
+            msg=str(exc).strip()
+            safe=msg if (msg and len(msg)<=160 and '\n' not in msg and 'SQL' not in msg.upper() and 'JSON' not in msg.upper() and 'Expecting' not in msg and 'invalid literal' not in msg) else 'Invalid input. Check all fields and try again.'
+            return self.respond(400,{'error':safe})
+        except (TypeError,KeyError,AttributeError): return self.respond(400,{'error':'Invalid input. Check all fields and try again.'})
 
 if __name__ == '__main__':
-    (ROOT/'.data').mkdir(exist_ok=True)
-    db=connect(ROOT/'.data'/'demo.sqlite')
-    seed(db)
-    research.ensure_profile(db,'demo')
-    if not db.execute("SELECT 1 FROM member WHERE workspace='demo' AND role='CEO'").fetchone():
-        print('Create the local sandbox CEO account. Username: ceo')
-        while True:
-            p=getpass.getpass('CEO password (12–128 characters): ')
-            if p!=getpass.getpass('Confirm password: '): print('Passwords differ.'); continue
-            try:
-                with db: identity.add_member(db,'demo','ceo','Mohan · CEO','CEO',p)
-                break
-            except ValueError as e: print(e)
-    with HTTPServer(('127.0.0.1',8765),Handler) as server:
-        server.db=db
+    data_dir = ROOT/'.data'
+    data_dir.mkdir(exist_ok=True)
+    if not identity.restrict_private_path(data_dir, is_dir=True):
+        print('Warning: restrict permissions on .data manually for your Windows account.',flush=True)
+    db_path = data_dir/'demo.sqlite'
+    db=connect(db_path)
+    try:
+        seed(db)
+        research.ensure_profile(db,'demo')
+        if not db.execute("SELECT 1 FROM member WHERE workspace='demo' AND role='CEO'").fetchone():
+            print('Create the local sandbox CEO account. Username: ceo')
+            while True:
+                p=getpass.getpass('CEO password (12–128 characters): ')
+                if p!=getpass.getpass('Confirm password: '): print('Passwords differ.'); continue
+                try:
+                    with db: identity.add_member(db,'demo','ceo','Mohan · CEO','CEO',p)
+                    break
+                except ValueError as e: print(e)
+    finally:
+        db.close()
+    with ThreadingHTTPServer(('127.0.0.1',8765),Handler) as server:
+        server.daemon_threads=True
+        server.db_path=db_path
+        server.login_limiter=identity.LoginLimiter()
         print('Open http://127.0.0.1:8765  |  Ctrl+C to stop',flush=True)
-        try: server.serve_forever()
-        finally: db.close()
+        server.serve_forever()

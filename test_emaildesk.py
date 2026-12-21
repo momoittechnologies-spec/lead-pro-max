@@ -61,7 +61,9 @@ class EmailDesk(unittest.TestCase):
         self.action(d,'RETURN');self.assertEqual(self.row(d)['state'],'RETURNED')
         with self.assertRaises(ValueError): e.edit(self.db,self.ex,d,0,'Subject','Body','Invalid revision')
         with self.assertRaises(ValueError): e.edit(self.db,self.ex,d,1,'Subject','https://example.org','No links')
-        e.edit(self.db,self.ex,d,1,'Discussion','Hello Lakeview Clinic team. Could ERP and CRM help? Regards, MOMO IT TECHNOLOGIES','Redacted update')
+        with self.assertRaises(ValueError): e.edit(self.db,self.ex,d,1,'Subject','Call +91 9876543210 today','No phones')
+        with self.assertRaises(ValueError): e.edit(self.db,self.ex,d,1,'Subject','Hello <b>team</b>','No html')
+        e.edit(self.db,self.ex,d,1,'Discussion','Hello Lakeview Clinic team. Could ERP and CRM keep cost < 50k and uptime > 99%? Regards, MOMO IT TECHNOLOGIES','Redacted math allowed')
         self.assertEqual(self.row(d)['revision'],2)
         with self.assertRaises(ValueError): self.action(d,'SUBMIT',self.ex,rev=1)
         self.permission();self.action(d,'SUBMIT',self.ex);self.action(d,'APPROVE')
@@ -159,3 +161,10 @@ class EmailDesk(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT permission FROM lead WHERE id='0'").fetchone()[0],'UNKNOWN')
         self.assertEqual(e.view(self.db,self.ceo)['drafts'][0]['replies'][0]['classification'],'UNCERTAIN')
         self.assertTrue(e.possible_stop('దయచేసి సంప్రదించవద్దు'))
+        self.assertTrue(e.possible_stop('Please call cheyyakandi'))
+        self.assertTrue(e.possible_stop('Remove me from your list'))
+        # Safe '&' vs 'and' grounding normalization.
+        job={'company':'MOMO IT TECHNOLOGIES','service':'ERP and CRM','template':'INTRO','name':'Lakeview Clinic','context':'Hospitals'}
+        with patch('research.request_json',return_value={'done':True,'done_reason':'stop','response':json.dumps({'subject':'ERP & CRM','body':'Hello Lakeview Clinic. We are MOMO IT TECHNOLOGIES offering ERP & CRM. Let us know if you wish to stop.'})}):
+            sub,body=e.generate(job)
+            self.assertIn('ERP & CRM',body)

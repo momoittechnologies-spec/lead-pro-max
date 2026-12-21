@@ -196,3 +196,132 @@ class ResearchHTTP(unittest.TestCase):
         self.assertEqual(result['deals'][0]['stage'],'WON');self.assertEqual(result['synthetic']['won_minor'],1000025);self.assertEqual(result['organisations']['won_minor'],0)
         h,hc,office=self.login('hr1');self.assertIsNone(office['sales'])
         self.assertEqual(self.req('/api/sales-requirement',requirement,h,hc)[0],403)
+
+    def test_activity_visibility_past_100_and_safe_errors(self):
+        c,csrf,office=self.login('ceo')
+        exec_id=next(m['id'] for m in office['team'] if m['username']=='exec1')
+        self.assertEqual(self.req('/api/assign',{'lead':'0','member':exec_id,'due':workstation.day(time.time()),'reason':'Old visible event'},c,csrf)[0],200)
+        db=connect(self.path)
+        try:
+            with db:
+                ceo_id=db.execute("SELECT id FROM member WHERE username='ceo'").fetchone()[0]
+                for i in range(110):
+                    db.execute("INSERT INTO activity(workspace,lead_id,actor,event,detail,created) VALUES('demo',NULL,?,'SYS_NOTE',?,?)",(ceo_id,f'Noise {i}',int(time.time())))
+        finally: db.close()
+        e,_,ex_office=self.login('exec1')
+        self.assertTrue(any(a['lead_id']=='0' and a['event']=='ASSIGNED' for a in ex_office['activity']))
+        self.assertIsInstance(ex_office['as_of'],int)
+        # Domain ValueError messages should surface clearly without internal leaks.
+        status,_,raw=self.req('/api/qualification-policy',{'weights':{'FIT':50,'NEED':0,'ENGAGEMENT':0,'AUTHORITY':0,'BUDGET':0,'TIMELINE':0},'threshold':75},c,csrf)
+        self.assertEqual(status,400)
+        self.assertIn('100',json.loads(raw)['error'])
+
+    def test_security_headers_strict_json_and_sod(self):
+        c,csrf,office=self.login('ceo')
+        status,headers,_=self.req('/api/office',cookie=c)
+        self.assertEqual(status,200)
+        self.assertEqual(headers['Referrer-Policy'],'no-referrer')
+        self.assertIn('camera=()',headers['Permissions-Policy'])
+        # Strict JSON rejects NaN.
+        r=Request('http://127.0.0.1:'+str(self.server.server_port)+'/api/workspace-policy',
+                  data=b'{"require_two_person":true,"idle_timeout":NaN}',
+                  headers={'Host':'127.0.0.1:8765','Cookie':c,'X-CSRF':csrf,'Origin':'http://127.0.0.1:8765','Content-Type':'application/json'})
+        try:
+            with urlopen(r,timeout=5) as x: bad_status=x.status
+        except HTTPError as x: bad_status=x.code
+        self.assertEqual(bad_status,400)
+        # Enable two-person SoD and verify self-approval is blocked on ORG handover.
+        self.assertEqual(self.req('/api/workspace-policy',{'require_two_person':True,'idle_timeout':7200},c,csrf)[0],200)
+        sales_id=next(m['id'] for m in office['team'] if m['username']=='sales1')
+        db=connect(self.path)
+        try:
+            with db: db.execute("INSERT INTO lead(workspace,id,name,source) VALUES('demo','org1','Example Org','Wikidata')")
+        finally: db.close()
+        for sig in ('FIT','NEED','ENGAGEMENT','PERMISSION'):
+            self.assertEqual(self.req('/api/evidence',{'lead':'org1','signal':sig,'origin':'PROSPECT_COMMUNICATION','source_ref':'Fictional call','excerpt':'Fictional '+sig,'attested':True},c,csrf)[0],200)
+        _,_,raw=self.req('/api/office',cookie=c)
+        refs={e['signal']:e['id'] for e in json.loads(raw)['qualification']['items']['org1']['evidence']}
+        self.assertEqual(self.req('/api/qualify',{'lead':'org1','references':refs,'note':'Reviewed'},c,csrf)[0],200)
+        self.assertEqual(self.req('/api/handover',{'lead':'org1','sales_id':sales_id,'note':'Self handover'},c,csrf)[0],403)
+        # Verify WAL mode is active on file-backed SQLite database.
+        db=connect(self.path)
+        try:
+            self.assertEqual(db.execute('PRAGMA journal_mode').fetchone()[0].lower(),'wal')
+            idxs={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+            for name in ('activity_by_ws_id','campaign_queue_idx','handover_by_sales','email_event_by_draft'):
+                self.assertIn(name,idxs)
+        finally: db.close()
+        # Modular section API supports bounded pagination and search.
+        status,_,raw=self.req('/api/section/leads?limit=2&offset=0&q=lake',cookie=c)
+        self.assertEqual(status,200)
+        parsed=json.loads(raw)
+        self.assertEqual(parsed['total'],1)
+        self.assertEqual(len(parsed['leads']),1)
+        self.assertEqual(self.req('/api/section/activity?limit=5&offset=0',cookie=c)[0],200)
+        self.assertEqual(self.req('/api/section/leads?unknown=1',cookie=c)[0],400)
+
+    def test_phase11_endpoints_backup_csv_accounts_and_ai(self):
+        from pathlib import Path
+        c,csrf,office=self.login('ceo')
+        # Multi-region + offset + subclass campaign wiring.
+        camp={'title':'Telangana offset test','sector':'HEALTHCARE','region':'Telangana','source':'DEMO','limit_count':2,'query_offset':20,'include_subclasses':True,'approve_public_source':False}
+        self.assertEqual(self.req('/api/campaign',camp,c,csrf)[0],200)
+        _,_,raw=self.req('/api/section/research',cookie=c)
+        saved=json.loads(raw)['research']['campaigns'][0]
+        self.assertEqual((saved['region'],saved['query_offset'],saved['include_subclasses']),('Telangana',20,1))
+        # Manual lead with formula-like name + AI feedback.
+        self.assertEqual(self.req('/api/manual-lead',{'name':'=CMD|Calc!A0','synthetic':True,'source_ref':'Fictional case','evidence':'Fictional test org'},c,csrf)[0],200)
+        self.assertEqual(self.req('/api/ai-feedback',{'target_kind':'RESEARCH','target_id':'0','rating':'USEFUL','note':'Clear question'},c,csrf)[0],200)
+        # Redacted CSV export neutralizes spreadsheet formula injection and restricts roles.
+        status,headers,csv_raw=self.req('/api/export/pipeline.csv',cookie=c)
+        self.assertEqual(status,200)
+        self.assertIn('text/csv',headers['Content-Type'])
+        csv_text=csv_raw.decode('utf-8')
+        self.assertIn("'=CMD|Calc!A0",csv_text)
+        self.assertNotIn('Fictional test org',csv_text)
+        e,ec,_=self.login('exec1')
+        self.assertEqual(self.req('/api/export/pipeline.csv',cookie=e)[0],403)
+        self.assertEqual(self.req('/api/backup',{},e,ec)[0],403)
+        # CEO-triggered verified local backup writes to configured backup_dir and hides absolute path.
+        self.server.db_path=Path(self.path)
+        self.server.backup_dir=Path(self.path).parent/'backups'
+        status,_,braw=self.req('/api/backup',{},c,csrf)
+        self.assertEqual(status,200)
+        bres=json.loads(braw)
+        self.assertTrue(bres['file'].endswith('.sqlite'))
+        self.assertNotIn('\\',bres['file']); self.assertNotIn('/',bres['file'])
+        self.assertTrue((self.server.backup_dir/bres['file']).is_file())
+        # Password change & CEO reset/revoke HTTP flow.
+        exec_id=next(m['id'] for m in office['team'] if m['username']=='exec1')
+        self.assertEqual(self.req('/api/change-password',{'current_password':'test-password-123','new_password':'new-password-4567'},e,ec)[0],200)
+        self.assertEqual(self.req('/api/reset-password',{'member':exec_id,'new_password':'reset-password-9999'},c,csrf)[0],200)
+        self.assertEqual(self.req('/api/office',cookie=e)[0],401)
+        e2,_,eo=self.login_with('exec1','reset-password-9999')
+        self.assertEqual(eo['user']['must_change_password'],1)
+        self.assertEqual(self.req('/api/session-revoke',{'member':exec_id},c,csrf)[0],200)
+        self.assertEqual(self.req('/api/office',cookie=e2)[0],401)
+        # Command Centre includes previous_period deltas and ai_quality counts.
+        status,_,craw=self.req('/api/command-centre?source=SYNTHETIC&days=30',cookie=c)
+        self.assertEqual(status,200)
+        cdata=json.loads(craw)
+        self.assertIn('previous_period',cdata)
+        self.assertEqual(cdata['ai_quality'].get('USEFUL'),1)
+        # Static asset ETag / 304 Not Modified check.
+        st,hdrs,_=self.req('/style.css')
+        self.assertEqual(st,200)
+        etag=hdrs['ETag']
+        self.assertTrue(etag)
+        r=Request('http://127.0.0.1:'+str(self.server.server_port)+'/style.css',
+                  headers={'Host':'127.0.0.1:8765','If-None-Match':etag})
+        try:
+            with urlopen(r,timeout=5) as x: st304=x.status
+        except HTTPError as x: st304=x.code
+        self.assertEqual(st304,304)
+
+    def login_with(self,user,password):
+        status,headers,_=self.req('/api/login',{'username':user,'password':password})
+        self.assertEqual(status,200)
+        cookie=headers['Set-Cookie'].split(';')[0]
+        status,_,data=self.req('/api/office',cookie=cookie)
+        self.assertEqual(status,200)
+        return cookie,json.loads(data)['user']['csrf'],json.loads(data)

@@ -1,4 +1,5 @@
 """Offline infrastructure tests: no real cloud or model requests."""
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 import json
@@ -87,9 +88,11 @@ class Infrastructure(unittest.TestCase):
     def test_config_scope_and_file_lock(self):
         cfg_path=self.root/'cfg.json';cfg_path.write_text(json.dumps(self.cfg))
         self.assertEqual(bridge.config_read(cfg_path),self.cfg)
-        for origin in ('http://leadpromax-office.test-account.workers.dev','https://evil.com','https://leadpromax-office.test-account.workers.dev/abc','https://leadpromax-office.test-account.workers.dev@evil.com'):
+        for origin in ('http://leadpromax-office.test-account.workers.dev','https://localhost','https://leadpromax-office.test-account.workers.dev/abc','https://leadpromax-office.test-account.workers.dev@evil.com'):
             cfg_path.write_text(json.dumps(self.cfg|{'origin':origin}))
             with self.assertRaises(ValueError):bridge.config_read(cfg_path)
+        cfg_path.write_text(json.dumps(self.cfg|{'origin':'https://office.momoittechnologies.com'}))
+        self.assertEqual(bridge.config_read(cfg_path)['origin'],'https://office.momoittechnologies.com')
         lock=self.root/'worker.lock'
         with worker_lock(lock):
             with self.assertRaises(RuntimeError):
@@ -97,7 +100,7 @@ class Infrastructure(unittest.TestCase):
         with worker_lock(lock):pass
     def test_verified_backup_restore_and_retention(self):
         with self.db:
-            self.db.execute("INSERT INTO session VALUES('testsession','demo','ceo','csrf',9999999999)")
+            self.db.execute("INSERT INTO session(token_hash,workspace,member_id,csrf,expires,last_seen) VALUES('testsession','demo','ceo','csrf',9999999999,0)")
         bridge.import_request(self.db,'demo',self.job,self.now)
         directory=self.root/'backups'
         first=backup.create(self.path,directory,keep=1)
@@ -106,7 +109,7 @@ class Infrastructure(unittest.TestCase):
         # Original data remains accessible, and restore creates a separate verified file.
         staged=self.root/'restored.sqlite'
         backup.stage_restore(second,staged)
-        with sqlite3.connect(staged) as r:
+        with closing(sqlite3.connect(staged)) as r:
             self.assertEqual(r.execute('SELECT count(*) FROM session').fetchone()[0],0)
             self.assertEqual(r.execute('SELECT count(*) FROM bridge_import').fetchone()[0],1)
             self.assertEqual(r.execute('PRAGMA integrity_check').fetchone()[0],'ok')

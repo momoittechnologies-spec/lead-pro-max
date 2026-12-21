@@ -107,6 +107,7 @@ CREATE TABLE IF NOT EXISTS sales_handover (
  approved_at INTEGER NOT NULL, note TEXT NOT NULL,
  status TEXT NOT NULL CHECK(status IN ('PENDING','ACCEPTED','RETURNED','CANCELLED')),
  updated_at INTEGER NOT NULL, resolution TEXT NOT NULL DEFAULT '',
+ superseded_by_cycle INTEGER NOT NULL DEFAULT 0 CHECK(superseded_by_cycle IN (0,1)),
  PRIMARY KEY(workspace,id),
  FOREIGN KEY(workspace,lead_id) REFERENCES lead(workspace,id),
  FOREIGN KEY(workspace,review_id) REFERENCES qualification_review(workspace,id),
@@ -114,7 +115,7 @@ CREATE TABLE IF NOT EXISTS sales_handover (
  FOREIGN KEY(workspace,approved_by) REFERENCES member(workspace,id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_handover ON sales_handover(workspace,lead_id)
- WHERE status IN ('PENDING','ACCEPTED');
+ WHERE status IN ('PENDING','ACCEPTED') AND superseded_by_cycle=0;
 CREATE INDEX IF NOT EXISTS evidence_by_lead ON lead_evidence(workspace,lead_id);
 CREATE INDEX IF NOT EXISTS review_by_lead ON qualification_review(workspace,lead_id);
 
@@ -404,3 +405,78 @@ CREATE TABLE IF NOT EXISTS bridge_runtime (
  backup_status TEXT NOT NULL DEFAULT 'NOT_RUN' CHECK(backup_status IN ('NOT_RUN','OK','ERROR')),
  error TEXT NOT NULL DEFAULT '' CHECK(error IN ('','UNAVAILABLE','AUTH','INVALID','CONFLICT'))
 );
+
+-- Phase 10B: workspace governance policy and database-level ledger immutability.
+CREATE TABLE IF NOT EXISTS workspace_policy (
+ workspace TEXT PRIMARY KEY REFERENCES workspace(id),
+ require_two_person INTEGER NOT NULL DEFAULT 0 CHECK(require_two_person IN (0,1)),
+ idle_timeout INTEGER NOT NULL DEFAULT 7200 CHECK(idle_timeout BETWEEN 300 AND 28800),
+ updated INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS activity_immutable_u BEFORE UPDATE ON activity
+BEGIN SELECT RAISE(ABORT,'Immutable audit ledger'); END;
+CREATE TRIGGER IF NOT EXISTS activity_immutable_d BEFORE DELETE ON activity
+BEGIN SELECT RAISE(ABORT,'Immutable audit ledger'); END;
+CREATE TRIGGER IF NOT EXISTS evidence_immutable_u BEFORE UPDATE ON lead_evidence
+BEGIN SELECT RAISE(ABORT,'Immutable evidence ledger'); END;
+CREATE TRIGGER IF NOT EXISTS evidence_immutable_d BEFORE DELETE ON lead_evidence
+BEGIN SELECT RAISE(ABORT,'Immutable evidence ledger'); END;
+CREATE TRIGGER IF NOT EXISTS review_immutable_u BEFORE UPDATE ON qualification_review
+BEGIN SELECT RAISE(ABORT,'Immutable review ledger'); END;
+CREATE TRIGGER IF NOT EXISTS review_immutable_d BEFORE DELETE ON qualification_review
+BEGIN SELECT RAISE(ABORT,'Immutable review ledger'); END;
+CREATE TRIGGER IF NOT EXISTS task_event_immutable_u BEFORE UPDATE ON task_event
+BEGIN SELECT RAISE(ABORT,'Immutable task event ledger'); END;
+CREATE TRIGGER IF NOT EXISTS task_event_immutable_d BEFORE DELETE ON task_event
+BEGIN SELECT RAISE(ABORT,'Immutable task event ledger'); END;
+CREATE TRIGGER IF NOT EXISTS email_event_immutable_u BEFORE UPDATE ON email_event
+BEGIN SELECT RAISE(ABORT,'Immutable email event ledger'); END;
+CREATE TRIGGER IF NOT EXISTS email_event_immutable_d BEFORE DELETE ON email_event
+BEGIN SELECT RAISE(ABORT,'Immutable email event ledger'); END;
+CREATE TRIGGER IF NOT EXISTS deal_event_immutable_u BEFORE UPDATE ON deal_event
+BEGIN SELECT RAISE(ABORT,'Immutable deal event ledger'); END;
+CREATE TRIGGER IF NOT EXISTS deal_event_immutable_d BEFORE DELETE ON deal_event
+BEGIN SELECT RAISE(ABORT,'Immutable deal event ledger'); END;
+
+-- Phase 10C: performance indexes for joins, scoping and queue polling.
+CREATE INDEX IF NOT EXISTS activity_by_ws_id ON activity(workspace,id DESC);
+CREATE INDEX IF NOT EXISTS activity_by_lead ON activity(workspace,lead_id,id DESC);
+CREATE INDEX IF NOT EXISTS campaign_queue_idx ON campaign(workspace,source,state);
+CREATE INDEX IF NOT EXISTS handover_by_sales ON sales_handover(workspace,sales_id,status);
+CREATE INDEX IF NOT EXISTS task_by_lead ON work_task(workspace,lead_id,state);
+CREATE INDEX IF NOT EXISTS email_event_by_draft ON email_event(workspace,draft_id,id DESC);
+CREATE INDEX IF NOT EXISTS review_by_lead_created ON qualification_review(workspace,lead_id,created);
+CREATE INDEX IF NOT EXISTS job_by_ws_kind_state ON job(workspace,kind,state);
+
+-- Phase 10D: local operator feedback for empirical Qwen3:4b quality benchmarking.
+CREATE TABLE IF NOT EXISTS ai_feedback (
+ workspace TEXT NOT NULL REFERENCES workspace(id),
+ id TEXT NOT NULL,
+ target_kind TEXT NOT NULL CHECK(target_kind IN ('RESEARCH','EMAIL_DRAFT')),
+ target_id TEXT NOT NULL,
+ rating TEXT NOT NULL CHECK(rating IN ('USEFUL','NEEDS_EDIT','INACCURATE')),
+ note TEXT NOT NULL DEFAULT '',
+ actor TEXT NOT NULL,
+ created INTEGER NOT NULL,
+ PRIMARY KEY(workspace,id),
+ FOREIGN KEY(workspace,actor) REFERENCES member(workspace,id)
+);
+CREATE INDEX IF NOT EXISTS ai_feedback_by_ws ON ai_feedback(workspace,target_kind,rating);
+CREATE TRIGGER IF NOT EXISTS ai_feedback_immutable_u BEFORE UPDATE ON ai_feedback
+BEGIN SELECT RAISE(ABORT,'Immutable AI feedback ledger'); END;
+CREATE TRIGGER IF NOT EXISTS ai_feedback_immutable_d BEFORE DELETE ON ai_feedback
+BEGIN SELECT RAISE(ABORT,'Immutable AI feedback ledger'); END;
+
+-- Phase 12A: explicit renewal / repeat-opportunity cycles after terminal WON/LOST deals.
+CREATE TABLE IF NOT EXISTS opportunity_cycle (
+ workspace TEXT NOT NULL, id TEXT NOT NULL, lead_id TEXT NOT NULL,
+ prior_deal_id TEXT NOT NULL, reason TEXT NOT NULL,
+ opened_by TEXT NOT NULL, opened_at INTEGER NOT NULL,
+ consumed_handover_id TEXT,
+ PRIMARY KEY(workspace,id),
+ FOREIGN KEY(workspace,lead_id) REFERENCES lead(workspace,id),
+ FOREIGN KEY(workspace,prior_deal_id) REFERENCES sales_deal(workspace,id),
+ FOREIGN KEY(workspace,opened_by) REFERENCES member(workspace,id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_opportunity_cycle ON opportunity_cycle(workspace,lead_id)
+ WHERE consumed_handover_id IS NULL;

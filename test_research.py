@@ -18,7 +18,7 @@ class Research(unittest.TestCase):
             self.db.execute("INSERT INTO workspace VALUES('other','Other')")
         research.ensure_profile(self.db,'other')
     def campaign(self,source='DEMO'):
-        return research.create_campaign(self.db,self.manager,'Test','HEALTHCARE',source,10)
+        return research.create_campaign(self.db,self.manager,'Test','HEALTHCARE',source,2)
     def discover(self,now=1):
         cid=self.campaign()
         c=research.claim_campaign(self.db,'demo','DEMO',now)
@@ -128,3 +128,62 @@ class Research(unittest.TestCase):
         # First job exhausted; the second can run.
         research.claim_research(self.db,'demo','DEMO',1805)
         self.assertEqual(self.db.execute("SELECT state FROM job WHERE lead='demo:clinic-a'").fetchone()[0],'DONE')
+
+    def test_fair_scheduler_prevents_starvation(self):
+        import emaildesk
+        with self.db:
+            self.db.execute("INSERT INTO member(workspace,id,username,name,role,salt,password_hash) VALUES('demo','ex1','ex1','Exec','EXECUTIVE','unused','unused')")
+            self.db.execute("INSERT INTO assignment VALUES('demo','0','ex1','2099-01-01','test')")
+        ec=emaildesk.campaign_create(self.db,self.manager,'Fair','ERP and CRM','INTRO')
+        for lid in ('0',):
+            emaildesk.create_draft(self.db,self.manager,ec,lid,'QWEN',1)
+        self.discover(2)
+        seen=[]
+        with patch('emaildesk.generate',return_value=('Subject','Hello Lakeview Clinic. We are MOMO IT TECHNOLOGIES. ERP and CRM.')), \
+             patch('research.analyse',return_value={'status':'HUMAN_REVIEW_REQUIRED','mode':'local-ai','model':research.MODEL,'evidence_quote':'x','service_hypothesis':'NONE','research_question':'q','requirement_evidence':'NO_CONFIRMED_REQUIREMENT','sales_readiness':'UNKNOWN'}):
+            worker._last_kind.clear()
+            seen.append(worker.step(self.db,'demo','local-ai',now=lambda:5,fair=True))
+            seen.append(worker.step(self.db,'demo','local-ai',now=lambda:6,fair=True))
+        self.assertTrue(any(x.startswith('email draft:') for x in seen))
+        self.assertTrue(any(x.startswith('research:') for x in seen))
+
+    def test_phase10d_fixtures_query_think_leak_and_feedback(self):
+        # 20 fictional fixtures per pilot sector support limit_count=20.
+        self.assertEqual(len(research.FIXTURES['HEALTHCARE']),20)
+        q=research.make_query('HEALTHCARE',15,region='Telangana',offset=20,include_subclasses=True)
+        self.assertIn('wd:Q6770832',q)
+        self.assertIn('wdt:P31/wdt:P279*',q)
+        self.assertIn('OFFSET 20',q)
+        self.assertIn('schema:description',q)
+        with self.assertRaises(ValueError):
+            research.make_query('HEALTHCARE',5,region='Invalid')
+        # Parser preserves description and district/area label.
+        parsed=research.parse_discovery({'results':{'bindings':[
+            {'org':{'value':'http://www.wikidata.org/entity/Q555'},'orgLabel':{'value':'Metro Hospital'},
+             'desc':{'value':'Private tertiary hospital'},'locLabel':{'value':'Vijayawada'}}
+        ]}},'HEALTHCARE',5,'Andhra Pradesh')
+        self.assertIn('Private tertiary hospital',parsed[0]['evidence'])
+        self.assertIn('Vijayawada',parsed[0]['evidence'])
+        # Non-loopback Ollama config rejected.
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td)/'worker.json'
+            p.write_text(json.dumps({'url':'https://evil.example/api/generate'}),encoding='utf-8')
+            with self.assertRaises(ValueError):
+                research.ollama_config(p)
+        # THINK_LEAK rejected safely.
+        self.discover(2)
+        j=research.claim_research(self.db,'demo','DEMO',3)
+        with patch('research.request_json',return_value={'done':True,'done_reason':'stop','response':'<think>x</think>{}'}):
+            with self.assertRaises(ValueError) as ctx:
+                research.analyse(j,'local-ai')
+        self.assertEqual(worker.error_code(ctx.exception),'THINK_LEAK')
+        # Manual lead + AI feedback ledger + immutability.
+        lid,warns=research.manual_lead(self.db,self.manager,'New Clinic',True,'Fictional dossier','Fictional manual note')
+        self.assertTrue(lid.startswith('demo:manual-'))
+        self.assertEqual(warns,[])
+        fid=research.ai_feedback(self.db,self.manager,'RESEARCH',lid,'USEFUL','Accurate question')
+        import sqlite3
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute('DELETE FROM ai_feedback WHERE id=?',(fid,))

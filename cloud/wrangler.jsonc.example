@@ -1,0 +1,30 @@
+{
+  // Copy to wrangler.jsonc. Use a NEW dedicated Worker and D1 database.
+  "name": "leadpromax-office",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-20",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "PUBLIC_ORIGIN": "https://leadpromax-office.REPLACE-ME.workers.dev"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "leadpromax-office",
+      "database_id": "REPLACE-WITH-NEW-D1-ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  }
+}

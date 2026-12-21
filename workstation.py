@@ -170,10 +170,16 @@ def view(db,user,now=None):
     stats=[]
     if manager:
         week_start=int(datetime.combine(today-timedelta(days=6),datetime.min.time(),IST).timestamp())
+        interaction_counts=dict(db.execute('SELECT actor,count(*) FROM interaction WHERE workspace=? AND happened_at>=? GROUP BY actor',(ws,week_start)).fetchall())
+        tasks_by_assignee={}
+        for t in tasks:
+            tasks_by_assignee.setdefault(t['assignee'],[]).append(t)
+        assigned_counts={}
+        for a in assignments:
+            assigned_counts[a['member_id']]=assigned_counts.get(a['member_id'],0)+1
         for member in db.execute("SELECT id,name,active FROM member WHERE workspace=? AND role='EXECUTIVE' ORDER BY active DESC,name",(ws,)):
-            owned=[t for t in tasks if t['assignee']==member['id']]
-            count=db.execute('SELECT count(*) FROM interaction WHERE workspace=? AND actor=? AND happened_at>=?',(ws,member['id'],week_start)).fetchone()[0]
-            stats.append(dict(member)|{'assigned':sum(a['member_id']==member['id'] for a in assignments),'open':sum(t['state'] in ACTIONABLE for t in owned),
+            owned=tasks_by_assignee.get(member['id'],[])
+            stats.append(dict(member)|{'assigned':assigned_counts.get(member['id'],0),'open':sum(t['state'] in ACTIONABLE for t in owned),
                   'overdue':sum(t['overdue'] for t in owned),'submitted':sum(t['state']=='SUBMITTED' for t in owned),
-                  'approved_7d':sum(t['state']=='APPROVED' and t['updated_at']>=week_start for t in owned),'interactions_7d':count})
+                  'approved_7d':sum(t['state']=='APPROVED' and t['updated_at']>=week_start for t in owned),'interactions_7d':interaction_counts.get(member['id'],0)})
     return {'today':today.isoformat(),'now_local':local_stamp(now),'calendar':calendar,'assignments':assignments,'tasks':tasks,'interactions':interactions,'team_stats':stats,'kinds':TASK_KINDS}

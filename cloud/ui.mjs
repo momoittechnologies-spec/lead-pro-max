@@ -1,7 +1,7 @@
 export const HTML=`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LEAD PRO MAX · Office Connect</title><link rel="stylesheet" href="/ui.css"><script src="/ui.js" defer></script></head>
-<body><main><header><div class="brand"><span class="mark" aria-hidden="true">LP</span><div><strong>LEAD PRO MAX</strong><small>MOMO IT TECHNOLOGIES</small></div></div><span class="badge">Office Connect</span></header>
+<body><main><header><div class="brand"><svg class="mark" viewBox="0 0 48 48" width="48" height="48" aria-hidden="true"><defs><linearGradient id="momoGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#2447ee"/><stop offset="100%" stop-color="#11bfae"/></linearGradient></defs><rect width="48" height="48" rx="13" fill="url(#momoGrad)"/><path d="M11 33V15h5l8 11 8-11h5v18h-5V23l-8 10-8-10v10z" fill="#fff"/></svg><div><strong>LEAD PRO MAX</strong><small>MOMO IT TECHNOLOGIES</small></div></div><span class="badge">Office Connect</span></header>
 <section id="login" class="login"><div class="intro"><span class="eyebrow">PRIVATE CEO ACCESS</span><h1>Your office.<br>Even when offline.</h1><p>Review the last synchronised snapshot and prepare the next research request.</p><div class="note">Local AI remains on the office PC. No lead records, contact details or email contents are stored here.</div></div>
 <form id="login-form" class="panel"><h2>Sign in</h2><p>Enter the private Office Connect access key generated on your office computer.</p><label>Access key<input name="key" type="password" autocomplete="off" required minlength="64" maxlength="64" pattern="[a-f0-9]{64}"></label><button class="primary">Sign in</button><p id="login-status" role="alert"></p></form></section>
 <section id="dashboard" hidden>
@@ -43,8 +43,8 @@ function render(d){
  const x=d.snapshot?.data,age=d.snapshot?d.now-d.snapshot.received:null;
  const offline=age===null||age<0||age>360||!x||d.now-x.observed>360||x.bridge_state==='STOPPED';
  $('last-sync').textContent=d.snapshot?'Snapshot as of '+stamp(x.observed)+' · Received '+stamp(d.snapshot.received)+(offline?' · Offline or stale':' · Recent bridge contact'):'No office snapshot yet. Cloud queue is available.';
- $('office-state').replaceChildren(card('Office bridge',offline?'Offline / unreported':label(x.bridge_state),'Heartbeat is not GPU verification'),card('Local worker mode',x?x.bridge_mode:'Unknown',x?.worker?label(x.worker.state)+' · '+stamp(x.worker.updated):'No worker heartbeat'),card('Active staff',x?x.active_members:'—','Last published count'),card('Local backup',x?.backup_at?stamp(x.backup_at):'Not reported','Local copy; not cloud backup'));
- $('pending').textContent=d.pending+' / 5 pending';
+ $('office-state').replaceChildren(card('Office bridge',offline?'Offline / unreported':label(x.bridge_state),x?.bridge_error?'Issue: '+label(x.bridge_error):'Heartbeat is not GPU verification'),card('Local worker mode',x?x.bridge_mode:'Unknown',x?.worker?label(x.worker.state)+' · '+stamp(x.worker.updated):'No worker heartbeat'),card('Active staff',x?x.active_members:'—',typeof x?.imported_requests==='number'?x.imported_requests+' remote imports':'Last published count'),card('Local backup',x?.backup_status==='ERROR'?'ERROR — Check PC':x?.backup_at?stamp(x.backup_at):'Not reported',x?.backup_status==='ERROR'?'Run Start-Backup.cmd on office PC':'Local copy; not cloud backup'));
+ $('pending').textContent=d.pending+' / 5 pending'+(d.queue_total>=4000?' · Queue '+d.queue_total+'/5000':'');
  showStats();$('requests').replaceChildren();
  if(!d.requests.length)$('requests').append(el('p','No remote requests yet.','empty'));
  for(const r of d.requests){const p=card(label(r.state),label(r.sector),r.limit_count+' max · '+stamp(r.created)+' · Attempts '+r.attempts);

@@ -22,7 +22,7 @@ from processlock import worker_lock
 
 CONFIG=ROOT/'.data'/'bridge.json'
 DB=ROOT/'.data'/'demo.sqlite'
-ORIGIN=re.compile(r'https://leadpromax-office\.[a-z0-9-]+\.workers\.dev\Z')
+ORIGIN=re.compile(r'https://[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}\Z')
 HEX=re.compile(r'[a-f0-9]{64}\Z')
 ID=re.compile(r'[a-f0-9]{32}\Z')
 SYNC_EVERY=120
@@ -52,9 +52,11 @@ def configure():
     share=input('Share actual organisation aggregate counts and quotation values? [type YES to enable; default NO]: ').strip()=='YES'
     key=secrets.token_hex(32);ceo=secrets.token_hex(32)
     CONFIG.parent.mkdir(exist_ok=True)
-    # Creation is exclusive, with private permissions on POSIX. Windows uses the user directory ACL.
+    # Creation is exclusive, with private permissions on POSIX and NTFS icacls on Windows.
     with os.fdopen(os.open(CONFIG,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'w',encoding='utf-8') as f:
         json.dump(dict(origin=origin,key=key,mode=mode,share_organisation=share),f,indent=2)
+    if not identity.restrict_private_path(CONFIG,is_dir=False):
+        print('Warning: restrict permissions on .data/bridge.json manually for your Windows account.',flush=True)
     print('\nKeep this CEO access key in your private password manager. It is shown only here:',ceo)
     print('\nCloudflare secret values (SHA-256 fingerprints, NOT access keys):')
     print('CEO_KEY_SHA256:',hashlib.sha256(ceo.encode()).hexdigest())
@@ -148,9 +150,12 @@ def build_snapshot(db,workspace,cfg,state,now=None):
         demo=commandcentre.view(db,user,'SYNTHETIC',30,now)
         org=commandcentre.view(db,user,'ORG',30,now) if cfg['share_organisation'] else None
         hb=db.execute('SELECT mode,state,updated FROM worker_heartbeat WHERE workspace=?',(workspace,)).fetchone()
+        rt=runtime(db,workspace)
+        imports=db.execute('SELECT count(*) FROM bridge_import WHERE workspace=?',(workspace,)).fetchone()[0]
         return dict(observed=now,bridge_mode=cfg['mode'],bridge_state=state,worker=dict(hb) if hb else None,
           synthetic=aggregate(demo),organisation=aggregate(org) if org is not None else None,
-          active_members=demo['headcount']['active'],backup_at=runtime(db,workspace)['last_backup'])
+          active_members=demo['headcount']['active'],backup_at=rt['last_backup'],
+          backup_status=rt['backup_status'],bridge_error=rt['error'],imported_requests=imports)
     finally:
         db.rollback()
 
@@ -195,9 +200,12 @@ def backup_if_due(db,workspace,source,now):
         backup.create(source)
         mark(db,workspace,last_backup=int(time.time()),backup_status='OK')
         print('Daily local backup verified.',flush=True)
-    except Exception:
+    except Exception as exc:
         mark(db,workspace,backup_status='ERROR')
-        print('Local backup failed. Check free space and backup directory.',flush=True)
+        reason=f'{type(exc).__name__}'
+        if isinstance(exc,OSError) and exc.errno is not None:
+            reason+=f' (errno {exc.errno})'
+        print(f'Local backup failed ({reason}). Check disk space, permissions and backup directory.',flush=True)
 
 def run(cfg,once=False):
     if not DB.is_file():
@@ -212,7 +220,9 @@ def run(cfg,once=False):
                 tick=time.monotonic()
                 opened=worker.office_open()
                 if opened and tick>=next_backup:
+                    research.heartbeat(db,'demo',cfg['mode'],'CHECKING',int(time.time()))
                     backup_if_due(db,'demo',DB,int(time.time()))
+                    research.heartbeat(db,'demo',cfg['mode'],'IDLE',int(time.time()))
                     next_backup=tick+BACKUP_RETRY
                 if tick>=next_sync:
                     if not opened:
@@ -228,12 +238,15 @@ def run(cfg,once=False):
                         mark(db,'demo',state='OFFLINE',error=error_category(exc))
                         print('Remote import not acknowledged; lease recovery will retry.',flush=True)
                     next_claim=tick+CLAIM_EVERY
+                did_work=False
                 if worker.office_open():
                     # Recheck after network or backup delay. Never start local job outside hours.
-                    print(worker.step(db,'demo',cfg['mode']),flush=True)
+                    outcome=worker.step(db,'demo',cfg['mode'])
+                    did_work=(outcome!='idle')
+                    print(outcome,flush=True)
                 if once:
                     break
-                time.sleep(15 if worker.office_open() else 60)
+                time.sleep((1 if did_work else 15) if worker.office_open() else 60)
         except KeyboardInterrupt:
             print('Office bridge stopping.',flush=True)
         finally:

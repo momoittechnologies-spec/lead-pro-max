@@ -1,0 +1,70 @@
+name: CI (Offline Checks)
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [antigravity/phase-10, main]
+
+permissions:
+  contents: read
+
+jobs:
+  python-and-static:
+    name: Python & static (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Run Python unit & HTTP integration tests
+        run: python -B -m unittest discover -v
+      - name: Check JS syntax
+        run: |
+          node --check app.js
+          node --check cloud/worker.mjs
+          node --check cloud/ui.mjs
+      - name: Verify HTML/JS element IDs
+        shell: python
+        run: |
+          import re
+          from pathlib import Path
+          html_ids = set(re.findall(r'id="([^"]+)"', Path("index.html").read_text(encoding="utf-8")))
+          js_ids = set(re.findall(r"\$\('([^']+)'\)", Path("app.js").read_text(encoding="utf-8")))
+          missing = sorted(js_ids - html_ids)
+          assert not missing, f"Missing HTML IDs: {missing}"
+          print("HTML/JS ID check OK")
+      - name: Run Node 20 Office Connect compatibility tests
+        run: node --test cloud/test_relay_compat.mjs
+      - name: Check PowerShell scripts (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($f in @('Install-Office-Schedule.ps1','Verify-All.ps1')) {
+            $t = $null; $e = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$t, [ref]$e) | Out-Null
+            if ($e.Count -gt 0) { throw "$f : $($e | Out-String)" }
+            Write-Output "$f : syntax OK"
+          }
+
+  cloud-worker-node24:
+    name: Office Connect D1 suite (Node 24)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Run full D1-compatible Worker tests
+        run: node --test cloud/test_worker.mjs

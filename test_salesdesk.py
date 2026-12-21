@@ -56,8 +56,8 @@ class SalesDesk(unittest.TestCase):
     def test_migration_existing_accepted_deal(self):
         self.db.execute('DROP TRIGGER sales_accepted_deal')
         d=self.handover();self.assertIsNone(self.row(d))
-        self.db.executescript((ROOT/'schema.sql').read_text());self.assertEqual(self.row(d)['stage'],'DISCOVERY')
-        self.db.executescript((ROOT/'schema.sql').read_text())
+        self.db.executescript((ROOT/'schema.sql').read_text(encoding='utf-8'));self.assertEqual(self.row(d)['stage'],'DISCOVERY')
+        self.db.executescript((ROOT/'schema.sql').read_text(encoding='utf-8'))
         self.assertEqual(self.db.execute('SELECT count(*) FROM sales_deal WHERE id=?',(d,)).fetchone()[0],1)
     def test_requirements_and_revision(self):
         d=self.handover()
@@ -81,6 +81,7 @@ class SalesDesk(unittest.TestCase):
         d=self.handover();self.req(d)
         for value in ('0','-2','1.234','1,200','1e5',12.3,'10000000001.00'):
             with self.assertRaises(ValueError): self.quote(d,amount=value)
+        self.assertEqual(s.parse_amount(' 1234.50 '),123450)
         with self.assertRaises(ValueError):self.quote(d,valid=w.day(self.now-86400))
         p=self.quote(d)
         with self.assertRaises(PermissionError):s.proposal_transition(self.db,self.ceo,d,p,'APPROVE','Not submitted',True,self.now)
@@ -169,3 +170,30 @@ class SalesDesk(unittest.TestCase):
         with self.assertRaises(ValueError):s.meeting_change(self.db,self.sales,d2,m2,'RESCHEDULE','Overlap',w.local_stamp(self.now+4200),now=self.now)
         s.meeting_change(self.db,self.sales,d,m,'CANCEL','Fictional cancellation',now=self.now)
         s.meeting_change(self.db,self.sales,d2,m2,'RESCHEDULE','Freed slot',w.local_stamp(self.now+4200),now=self.now)
+
+    def test_repeat_opportunity_cycle_preserves_won_history_and_requires_fresh_review(self):
+        d1,p1=self.ready('0')
+        req=self.won_request(d1,p1)
+        s.review_close(self.db,self.ceo,d1,req,'APPROVE','First deal won',True,self.now)
+        # Default handover still refuses closed opportunity.
+        with self.assertRaises(ValueError): q.handover(self.db,self.ceo,'0','sales','Duplicate blocked')
+        # Non-manager cannot open a new opportunity cycle.
+        with self.assertRaises(PermissionError): q.reopen_for_opportunity(self.db,self.sales,'0','Renewal')
+        cid=q.reopen_for_opportunity(self.db,self.ceo,'0','Annual renewal inquiry')
+        self.assertTrue(cid)
+        # Prior WON deal remains immutable in sales_deal.
+        self.assertEqual(self.row(d1)['stage'],'WON')
+        self.assertEqual(self.row(d1)['closed_amount_minor'],1234567)
+        # Handover requires fresh post-cycle evidence & qualification review.
+        with self.assertRaises(ValueError): q.handover(self.db,self.ceo,'0','sales','Missing fresh review')
+        refs={k:q.add_evidence(self.db,self.ceo,'0',k,'SYNTHETIC','Renewal ref','Fictional renewal '+k,True) for k in ('FIT','NEED','ENGAGEMENT','PERMISSION')}
+        q.review_lead(self.db,self.ceo,'0',refs,'Renewal review')
+        d2=q.handover(self.db,self.ceo,'0','sales','Renewal handover')
+        self.assertNotEqual(d1,d2)
+        q.resolve_handover(self.db,self.sales,'0','ACCEPT','Accepted renewal')
+        self.assertEqual(self.row(d2)['stage'],'DISCOVERY')
+        # Both deals visible to CEO; won total stays accurate (no double counting).
+        summary=s.view(self.db,self.ceo,self.now)['synthetic']
+        self.assertEqual(summary['won'],1)
+        self.assertEqual(summary['open'],1)
+        self.assertEqual(summary['won_minor'],1234567)
