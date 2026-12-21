@@ -1,5 +1,5 @@
 """Local development only. No cloud or outreach credentials required."""
-import csv, io, json, sqlite3, threading, time, uuid, getpass, hmac
+import csv, io, json, sqlite3, sys, threading, time, uuid, getpass, hmac
 from contextlib import contextmanager
 from http.cookies import SimpleCookie
 import backup
@@ -15,6 +15,23 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+
+def redirect_if_windowless(log_name, max_bytes=5_000_000, log_dir=None):
+    """Redirect stdout/stderr to .data/logs/<log_name> when launched via pythonw.exe."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return None
+    target_dir = Path(log_dir) if log_dir is not None else ROOT / '.data' / 'logs'
+    target_dir.mkdir(parents=True, exist_ok=True)
+    log_path = target_dir / log_name
+    if log_path.is_file() and log_path.stat().st_size >= max_bytes:
+        prev = target_dir / (log_name + '.prev')
+        log_path.replace(prev)
+    stream = log_path.open('a', encoding='utf-8', buffering=1, errors='replace')
+    if sys.stdout is None:
+        sys.stdout = stream
+    if sys.stderr is None:
+        sys.stderr = stream
+    return log_path
 
 def _reject_json_constant(token):
     raise ValueError(f'Invalid JSON constant: {token}')
@@ -407,6 +424,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == '__main__':
     data_dir = ROOT/'.data'
     data_dir.mkdir(exist_ok=True)
+    redirect_if_windowless('portal.log')
     if not identity.restrict_private_path(data_dir, is_dir=True):
         print('Warning: restrict permissions on .data manually for your Windows account.',flush=True)
     db_path = data_dir/'demo.sqlite'
@@ -415,6 +433,8 @@ if __name__ == '__main__':
         seed(db)
         research.ensure_profile(db,'demo')
         if not db.execute("SELECT 1 FROM member WHERE workspace='demo' AND role='CEO'").fetchone():
+            if sys.stdin is None:
+                raise SystemExit('Run Start.cmd once in a terminal to create the initial CEO password before using background mode.')
             print('Create the local sandbox CEO account. Username: ceo')
             while True:
                 p=getpass.getpass('CEO password (12–128 characters): ')

@@ -139,4 +139,24 @@ class Infrastructure(unittest.TestCase):
             cwd=str(root),capture_output=True,text=True,timeout=15)
         self.assertEqual(proc.returncode,0,proc.stderr)
 
+    def test_redirect_if_windowless_and_rotation(self):
+        import sys, office
+        old_out,old_err=sys.stdout,sys.stderr
+        # Normal console streams are left untouched.
+        self.assertIsNone(office.redirect_if_windowless('test.log',log_dir=self.root/'logs'))
+        try:
+            sys.stdout=None; sys.stderr=None
+            log_dir=self.root/'logs'
+            log_dir.mkdir(exist_ok=True)
+            (log_dir/'portal.log').write_text('x'*50,encoding='utf-8')
+            p=office.redirect_if_windowless('portal.log',max_bytes=10,log_dir=log_dir)
+            self.assertEqual(p,log_dir/'portal.log')
+            self.assertTrue((log_dir/'portal.log.prev').is_file())
+            print('hello windowless',flush=True)
+            stream=sys.stdout
+        finally:
+            sys.stdout,sys.stderr=old_out,old_err
+        stream.close()
+        self.assertIn('hello windowless',(log_dir/'portal.log').read_text(encoding='utf-8'))
+
 if __name__=='__main__':unittest.main()

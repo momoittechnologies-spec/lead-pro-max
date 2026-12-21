@@ -36,8 +36,10 @@ if ($Parts[0] -gt 22 -or ($Parts[0] -eq 22 -and $Parts[1] -ge 13)) {
 }
 
 Write-Host "`n=== 5. PowerShell syntax check ==="
-$Tokens = $null; $Errors = $null
-[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root "Install-Office-Schedule.ps1"), [ref]$Tokens, [ref]$Errors) | Out-Null
-if ($Errors.Count -gt 0) { $Errors | ForEach-Object { Write-Error $_.Message }; exit 1 }
+foreach ($f in @("Install-Office-Schedule.ps1", "Status-Office.ps1", "Stop-Office.ps1", "Verify-All.ps1")) {
+  $Tokens = $null; $Errors = $null
+  [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $f), [ref]$Tokens, [ref]$Errors) | Out-Null
+  if ($Errors.Count -gt 0) { $Errors | ForEach-Object { Write-Error "$f : $($_.Message)" }; exit 1 }
+}
 
 Write-Host "`n=== ALL OFFLINE CHECKS COMPLETE ==="

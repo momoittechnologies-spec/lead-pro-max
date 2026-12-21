@@ -2,6 +2,14 @@
 
 All notable releases of **LEAD PRO MAX** by **MOMO IT TECHNOLOGIES**.
 
+## Phase 16 — 2026-12-21
+- **Silent background Windows operation:** Added `redirect_if_windowless()` (`office.py`, reused by `bridge.py`) so `pythonw.exe` writes line-buffered UTF-8 logs to `.data/logs/portal.log` and `.data/logs/bridge.log` (with 5 MB rotation) and fails cleanly if no initial CEO password exists.
+- **Task Scheduler suite:** Upgraded `Install-Office-Schedule.ps1` to register both **LEAD PRO MAX Portal** and **LEAD PRO MAX Office Connect** silently via `pythonw.exe` (limited user privilege, no admin needed). Added `Status-Office.ps1` and `Stop-Office.ps1` (supports `-Disable`).
+- **Tests & CI:** Added `test_redirect_if_windowless_and_rotation` and PowerShell AST checks for all new scripts in `Verify-All.ps1` and `.github/workflows/ci.yml`.
+
+## Phase 15 — 2026-12-21
+- Added **Prune old cancelled** button in `cloud/ui.mjs` (`POST /api/archive-requests`), updated `cloud/DEPLOYMENT.md` to `wrangler.jsonc.example`, added cross-language Python ↔ Node snapshot contract test (`test_infrastructure.py`), and JSONC CI validation.
+
 ## v14.0.0 — 2026-12-21
 - **Asset optimization:** Resized `logo.png` from `2020×340` (`371 KB`) to crisp retina `560×94` (`38 KB`, **90% smaller**).
 - **Modular frontend helpers:** Extracted shared DOM/formatting utilities into `ui/format.js` and accessible inline SVG trend chart rendering into `ui/charts.js` (zero bundler, strict `script-src 'self'` CSP, `ETag`/`304` cached).

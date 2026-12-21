@@ -11,6 +11,10 @@ Enterprise-grade, human-in-the-loop virtual sales office through **Phase 14 (`v1
 
 Download the repository ZIP (Code → Download ZIP) or update your local checkout. With Python 3.11+ on PATH, run `Start.cmd` or `python office.py`. On first launch create the CEO password in the terminal (minimum 12 characters), then visit http://127.0.0.1:8765 and sign in as `ceo`. Ctrl+C stops the server. The local SQLite database persists in .data/demo.sqlite (excluded from Git); retain this folder privately if updating. Older databases are upgraded by adding tables.
 
+### Silent background mode (no open `cmd` windows)
+
+After initial setup, run `.\Install-Office-Schedule.ps1` once in PowerShell to register silent `pythonw.exe` Windows Task Scheduler tasks for both **LEAD PRO MAX Portal** and **LEAD PRO MAX Office Connect** (logs go to `.data\logs\portal.log` and `.data\logs\bridge.log` with automatic 5 MB rotation). Use `.\Status-Office.ps1` to check status/health and `.\Stop-Office.ps1` (or `.\Stop-Office.ps1 -Disable`) to stop cleanly.
+
 ## Explore the sales office
 
 - CEO: executive command centre, overview, card pipeline, workforce, activity history and research campaigns.

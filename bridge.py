@@ -17,7 +17,7 @@ import identity
 import research
 import worker
 import workstation as w
-from office import connect, ROOT
+from office import connect, ROOT, redirect_if_windowless
 from processlock import worker_lock
 
 CONFIG=ROOT/'.data'/'bridge.json'
@@ -257,6 +257,7 @@ def run(cfg,once=False):
             db.close()
 
 def main():
+    redirect_if_windowless('bridge.log')
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('action',choices=['configure','run'])
     p.add_argument('--once',action='store_true',help='Run one cycle and stop; office-hour rule still applies')
