@@ -346,6 +346,12 @@ class ResearchHTTP(unittest.TestCase):
         st,hdrs,raw=self.req('/favicon.ico')
         self.assertEqual(st,200)
         self.assertIn('svg',hdrs['Content-Type'])
+        self.assertIn(b'lpm-a',raw)
+        for p,ctype in (('/favicon.svg?v=2','svg'),('/favicon-32.png?v=2','png'),('/apple-touch-icon.png?v=2','png')):
+            st,hdrs,raw=self.req(p)
+            self.assertEqual(st,200,p)
+            self.assertIn(ctype,hdrs['Content-Type'],p)
+            self.assertTrue(len(raw)>500,p)
         st,_,raw=self.req('/api/health')
         hd=json.loads(raw)
         self.assertEqual((st,hd['version'],hd['schedule']),(200,'21.1','24/7'))

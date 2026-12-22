@@ -288,23 +288,35 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if not self.guard(): return self.respond(403,{'error':'Forbidden'})
-        files={'/':('index.html','text/html; charset=utf-8'),'/logo.png':('logo.png','image/png'),'/app.js':('app.js','text/javascript; charset=utf-8'),'/ui/format.js':('ui/format.js','text/javascript; charset=utf-8'),'/ui/charts.js':('ui/charts.js','text/javascript; charset=utf-8'),'/style.css':('style.css','text/css; charset=utf-8')}
-        if self.path in files:
-            name,mime=files[self.path]; payload=(ROOT/name).read_bytes()
-            if name in ('logo.png','style.css','app.js','ui/format.js','ui/charts.js'):
+        try: path=urlsplit(self.path)
+        except ValueError: return self.respond(400,{'error':'Invalid request path'})
+        req_path=path.path
+        files={
+            '/':('index.html','text/html; charset=utf-8'),
+            '/logo.png':('logo.png','image/png'),
+            '/favicon.svg':('favicon.svg','image/svg+xml'),
+            '/favicon-32.png':('favicon-32.png','image/png'),
+            '/apple-touch-icon.png':('apple-touch-icon.png','image/png'),
+            '/app.js':('app.js','text/javascript; charset=utf-8'),
+            '/ui/format.js':('ui/format.js','text/javascript; charset=utf-8'),
+            '/ui/charts.js':('ui/charts.js','text/javascript; charset=utf-8'),
+            '/style.css':('style.css','text/css; charset=utf-8'),
+        }
+        if req_path in files:
+            name,mime=files[req_path]; payload=(ROOT/name).read_bytes()
+            if name in ('logo.png','favicon.svg','favicon-32.png','apple-touch-icon.png','style.css','app.js','ui/format.js','ui/charts.js'):
                 import hashlib
+                cc='public, max-age=86400' if name in ('favicon.svg','favicon-32.png','apple-touch-icon.png') else 'no-cache'
                 etag='"'+hashlib.sha256(payload).hexdigest()[:16]+'"'
                 if self.headers.get('If-None-Match')==etag:
-                    self.send_response(304); self.send_header('ETag',etag); self.send_header('Cache-Control','no-cache'); self.end_headers(); return
-                return self.respond(200,payload,mime,extra_headers={'ETag':etag,'Cache-Control':'no-cache'})
+                    self.send_response(304); self.send_header('ETag',etag); self.send_header('Cache-Control',cc); self.end_headers(); return
+                return self.respond(200,payload,mime,extra_headers={'ETag':etag,'Cache-Control':cc})
             return self.respond(200,payload,mime)
-        if self.path=='/favicon.ico':
-            svg=b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#2447ee"/><stop offset="100%" stop-color="#11bfae"/></linearGradient></defs><rect width="48" height="48" rx="12" fill="url(#g)"/><path d="M12 34V14h6l6 10 6-10h6v20h-5V23l-7 10-7-10v11z" fill="#fff"/></svg>'
+        if req_path=='/favicon.ico':
+            svg=(ROOT/'favicon.svg').read_bytes()
             return self.respond(200,svg,'image/svg+xml',extra_headers={'Cache-Control':'public, max-age=86400'})
         if self.path=='/api/health':
             return self.respond(200,{'ok':True,'version':'21.1','outreach_enabled':False,'schedule':'24/7'})
-        try: path=urlsplit(self.path)
-        except ValueError: return self.respond(400,{'error':'Invalid request path'})
         valid_sections={'/api/section/'+s for s in ('bootstrap','leads','research','qualification','workstation','email','sales','activity','team')}
         if self.path!='/api/office' and path.path not in ('/api/command-centre','/api/export/pipeline.csv','/api/duplicates') and path.path not in valid_sections: return self.respond(404,{'error':'Not found'})
         with self.open_db() as db:

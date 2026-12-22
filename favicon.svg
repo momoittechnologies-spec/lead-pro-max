@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="LEAD PRO MAX">
+  <defs>
+    <linearGradient id="lpm-l" x1="12%" y1="92%" x2="82%" y2="18%">
+      <stop offset="0%" stop-color="#02ecfd"/>
+      <stop offset="46%" stop-color="#017eff"/>
+      <stop offset="100%" stop-color="#2b1ffe"/>
+    </linearGradient>
+    <linearGradient id="lpm-a" x1="35%" y1="58%" x2="96%" y2="6%">
+      <stop offset="0%" stop-color="#06eaed"/>
+      <stop offset="42%" stop-color="#20f5ae"/>
+      <stop offset="76%" stop-color="#0288fb"/>
+      <stop offset="100%" stop-color="#431cff"/>
+    </linearGradient>
+    <linearGradient id="lpm-p" x1="34%" y1="68%" x2="98%" y2="44%">
+      <stop offset="0%" stop-color="#5e18f2"/>
+      <stop offset="52%" stop-color="#e419ea"/>
+      <stop offset="100%" stop-color="#fe6275"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="124" height="124" rx="28" fill="#ffffff" stroke="#dbe5f0" stroke-width="2.5"/>
+  <g transform="translate(10 21) scale(0.92)">
+    <path d="M47 19 L24 30 L5 89 L67 89 L75 74 L30 74 Z" fill="url(#lpm-l)"/>
+    <path d="M39 59 L91 16 L85 12 L113 4 L105 29 L101 22 Z" fill="url(#lpm-a)"/>
+    <path d="M92 32 C103 32 108 39 108 49 C108 61 102 69 90 69 L39 69 L51 59 L87 59 C93 59 96 55 96 50 C96 45 93 43 87 43 L76 43 Z" fill="url(#lpm-p)"/>
+  </g>
+</svg>
