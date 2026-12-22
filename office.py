@@ -592,7 +592,10 @@ if __name__ == '__main__':
     db_path = data_dir/'demo.sqlite'
     db=connect(db_path)
     try:
-        seed(db)
+        with db:
+            db.execute("INSERT OR IGNORE INTO workspace VALUES ('demo','MOMO IT TECHNOLOGIES')")
+        if '--seed-demo' in sys.argv[1:] or os.environ.get('LPM_SEED_DEMO')=='1':
+            seed(db)
         research.ensure_profile(db,'demo')
         if not db.execute("SELECT 1 FROM member WHERE workspace='demo' AND role='CEO'").fetchone():
             if sys.stdin is None:

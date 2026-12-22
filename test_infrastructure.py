@@ -234,4 +234,43 @@ class Infrastructure(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
+    def test_clean_demo_data_purges_synthetic_and_restores_triggers(self):
+        import importlib.util, sqlite3, identity, research
+        spec = importlib.util.spec_from_file_location('clean_demo_data', Path(__file__).resolve().parent / 'Clean-DemoData.py')
+        cleaner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cleaner)
+
+        # Populate synthetic lead + evidence + review + activity + DEMO campaign + demo heartbeat
+        with self.db:
+            self.db.execute("INSERT INTO lead(workspace,id,name,source) VALUES('demo','osm:node-1','Real Hospital','OpenStreetMap')")
+            self.db.execute("INSERT INTO job(workspace,lead,kind) VALUES('demo','osm:node-1','research')")
+            self.db.execute("INSERT INTO campaign(workspace,id,title,sector,region,source,limit_count,profile,created) VALUES('demo','dc1','Demo Camp','HEALTHCARE','Andhra Pradesh','DEMO',5,'{}',1)")
+            self.db.execute("INSERT INTO research_input(workspace,lead_id,campaign_id,source_url,evidence,collected,profile,source) VALUES('demo','0','dc1','synthetic://0','Fake',1,'{}','DEMO')")
+            self.db.execute("INSERT INTO lead_evidence(workspace,id,lead_id,signal,origin,source_ref,excerpt,actor,created) VALUES('demo','ev1','0','FIT','SYNTHETIC','synthetic://0','Fake fit','ceo',1)")
+            self.db.execute("INSERT INTO activity(workspace,lead_id,actor,event,detail,created) VALUES('demo','0','ceo','ASSIGNED','Demo note',1)")
+            self.db.execute("INSERT INTO activity(workspace,lead_id,actor,event,detail,created) VALUES('demo',NULL,'ceo','LOGIN_SUCCESS','Real login',2)")
+            self.db.execute("INSERT INTO worker_heartbeat VALUES('demo','demo','IDLE',10)")
+        self.db.close()
+
+        res = cleaner.purge_demo_data(self.path)
+        self.assertTrue(Path(res['backup']).is_file())
+        self.assertEqual(res['triggers_restored'], 7)
+        self.assertEqual(res['integrity'], 'ok')
+        self.assertEqual(len(res['after']['synthetic_leads']), 0)
+        self.assertEqual(len(res['after']['demo_campaigns']), 0)
+        self.assertEqual(res['after']['preserved_real_leads'], 2)
+        self.assertEqual(res['after']['preserved_members'], 1)
+
+        # Reopen and assert immutability trigger is live again and real records survived.
+        chk = sqlite3.connect(self.path)
+        try:
+            self.assertEqual(sorted(r[0] for r in chk.execute('SELECT name FROM lead').fetchall()), ['PRIVATE PROSPECT', 'Real Hospital'])
+            self.assertEqual(chk.execute("SELECT count(*) FROM activity WHERE lead_id IS NULL").fetchone()[0], 1)
+            self.assertEqual(chk.execute("SELECT count(*) FROM activity WHERE lead_id='0'").fetchone()[0], 0)
+            self.assertEqual(chk.execute("SELECT count(*) FROM worker_heartbeat").fetchone()[0], 0)
+            with self.assertRaises(sqlite3.IntegrityError):
+                chk.execute("DELETE FROM activity WHERE event='LOGIN_SUCCESS'")
+        finally:
+            chk.close()
+
 if __name__=='__main__':unittest.main()
