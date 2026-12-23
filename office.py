@@ -317,7 +317,7 @@ class Handler(BaseHTTPRequestHandler):
             svg=(ROOT/'favicon.svg').read_bytes()
             return self.respond(200,svg,'image/svg+xml',extra_headers={'Cache-Control':'public, max-age=86400'})
         if self.path=='/api/health':
-            return self.respond(200,{'ok':True,'version':'23.0','outreach_enabled':False,'schedule':'24/7'})
+            return self.respond(200,{'ok':True,'version':'23.1','outreach_enabled':False,'schedule':'24/7'})
         valid_sections={'/api/section/'+s for s in ('bootstrap','leads','research','qualification','workstation','email','sales','activity','team')}
         if self.path!='/api/office' and path.path not in ('/api/command-centre','/api/export/pipeline.csv','/api/duplicates') and path.path not in valid_sections: return self.respond(404,{'error':'Not found'})
         with self.open_db() as db:
@@ -500,6 +500,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(200,res)
                 elif self.path=='/api/places-import':
                     res=places.import_selected(db,user,data.get('items',[]))
+                    return self.respond(200,res)
+                elif self.path=='/api/osm-search':
+                    res=research.search_osm_live(db,user,data.get('query',''),int(data.get('max_results',10)))
+                    return self.respond(200,res)
+                elif self.path=='/api/osm-import':
+                    res=research.import_osm_selected(db,user,data.get('items',[]))
                     return self.respond(200,res)
                 elif self.path=='/api/research-retry':
                     research.retry_research(db,user,data['lead'])

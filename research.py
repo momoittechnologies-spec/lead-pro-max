@@ -596,6 +596,152 @@ def parse_natural_query(text):
         'region':region, 'city':city, 'source':source, 'limit_count':limit_count,
     }
 
+# Instant free OpenStreetMap category catalog (ODbL, zero API key, 23 business types).
+_OSM_LIVE_CATEGORIES = (
+    ('Furniture shops', ('shop','furniture'), ('furniture','furniture shop','furniture store','sofa','mattress','interiors')),
+    ('Pharmacies', ('amenity','pharmacy'), ('pharmacy','pharmacies','chemist','chemists','medical shop','medical store','drugstore')),
+    ('Hospitals', ('amenity','hospital'), ('hospital','hospitals','nursing home','multi specialty')),
+    ('Clinics', ('amenity','clinic'), ('clinic','clinics','diagnostic','diagnostics','lab')),
+    ('Dentists', ('amenity','dentist'), ('dentist','dentists','dental','dental clinic')),
+    ('Banks', ('amenity','bank'), ('bank','banks','credit union')),
+    ('Hotels', ('tourism','hotel'), ('hotel','hotels','resort','resorts','lodge','lodges')),
+    ('Universities', ('amenity','university'), ('university','universities','college','colleges')),
+    ('Schools', ('amenity','school'), ('school','schools','academy')),
+    ('Restaurants', ('amenity','restaurant'), ('restaurant','restaurants','dining','eatery','bistro')),
+    ('Cafes', ('amenity','cafe'), ('cafe','cafes','coffee','coffee shop')),
+    ('Bakeries', ('shop','bakery'), ('bakery','bakeries','cake shop','sweets')),
+    ('Supermarkets', ('shop','supermarket'), ('supermarket','supermarkets','grocery','groceries','kirana','hypermarket')),
+    ('Salons', ('shop','hairdresser'), ('salon','salons','beauty parlour','beauty parlor','hairdresser','spa','barber')),
+    ('Gyms', ('leisure','fitness_centre'), ('gym','gyms','fitness','fitness centre','fitness center','workout')),
+    ('Electronics', ('shop','electronics'), ('electronics','electronic','mobile shop','computer shop','appliance','appliances')),
+    ('Jewellers', ('shop','jewelry'), ('jeweller','jewellers','jewelry','jewellery','gold shop')),
+    ('Clothing & Garments', ('shop','clothes'), ('clothes','clothing','garment','garments','boutique','textiles','apparel','saree')),
+    ('Hardware stores', ('shop','hardware'), ('hardware','building materials','plumbing','electricals')),
+    ('Car showrooms', ('shop','car'), ('car dealer','car dealers','car showroom','car showrooms','cars','auto dealer')),
+    ('Auto repair', ('shop','car_repair'), ('car repair','auto repair','garage','mechanic','service center','service centre')),
+    ('Real estate', ('office','estate_agent'), ('real estate','property','properties','realtor','builder','builders')),
+    ('Opticians', ('shop','optician'), ('optician','opticians','optical','eyewear','glasses')),
+    ('Bookshops', ('shop','books'), ('bookshop','bookshops','bookstore','bookstores','books','stationery')),
+)
+
+def parse_osm_live_query(text):
+    """Parse free-text query like 'furniture shops in Vijayawada' into safe OSM tags + city bbox."""
+    if not isinstance(text,str) or not text.strip():
+        raise ValueError('Type a business type and city, e.g. "furniture shops in Vijayawada".')
+    raw=text.strip()[:160]
+    low=' '.join(re.sub(r'[^a-z0-9\s]+',' ',raw.casefold()).split())
+    cat_label=None; tag=None
+    for label,kv,words in _OSM_LIVE_CATEGORIES:
+        if any(re.search(r'\b'+re.escape(w)+r'\b',low) for w in words):
+            cat_label,tag=label,kv; break
+    if not cat_label:
+        supported='furniture shops, hospitals, clinics, dentists, pharmacies, banks, hotels, restaurants, cafes, salons, gyms, supermarkets, electronics, jewellers, clothes, hardware, car showrooms, real estate'
+        raise ValueError(f'Unknown business type. Try: {supported}.')
+    region=REGION; city=''
+    for alias,(reg,ct) in _NL_CITY_ALIASES.items():
+        if re.search(r'\b'+re.escape(alias)+r'\b',low):
+            region,city=reg,ct; break
+    else:
+        for reg in REGIONS:
+            if reg.casefold() in low:
+                region=reg; break
+    if not city:
+        # Default to largest curated hub of selected region for fast reliable Overpass results.
+        city=next(iter(OSM_CITIES[region]))
+    return {'category':cat_label,'tag_key':tag[0],'tag_val':tag[1],'region':region,'city':city}
+
+def make_osm_live_query(tag_key,tag_val,region,city,count=15):
+    bbox=OSM_CITIES.get(region,{}).get(city)
+    if not bbox: raise ValueError('Unsupported city for selected region.')
+    count=max(1,min(20,int(count)))
+    s,w,n,e=bbox
+    return f'''[out:json][timeout:25];
+(
+  node["{tag_key}"="{tag_val}"]["name"]({s},{w},{n},{e});
+  way["{tag_key}"="{tag_val}"]["name"]({s},{w},{n},{e});
+);
+out tags {count};'''
+
+def search_osm_live(db,user,query,max_results=10,*,opener_fn=None):
+    """Instant live OpenStreetMap Overpass search (zero API key, preview before import)."""
+    if user['role'] not in identity.MANAGERS: raise PermissionError()
+    if type(max_results) is not int or not 1<=max_results<=20:
+        raise ValueError('Choose between 1 and 20 results per search.')
+    parsed=parse_osm_live_query(query)
+    ql=make_osm_live_query(parsed['tag_key'],parsed['tag_val'],parsed['region'],parsed['city'],max_results)
+    if opener_fn is not None:
+        payload=opener_fn(ql)
+    else:
+        try:
+            payload=request_json(OVERPASS,data=urlencode({'data':ql}).encode('utf-8'),
+                headers={'User-Agent':USER_AGENT,'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},timeout=30)
+        except Exception as exc:
+            raise ValueError('OpenStreetMap Overpass is temporarily busy or unreachable. Wait a moment and retry.') from exc
+    existing=[(identity.normalize_org_name(r['name']),r['name'],r['permission']) for r in db.execute('SELECT name,permission FROM lead WHERE workspace=?',(user['workspace'],))]
+    results={}
+    for elem in payload.get('elements',[]):
+        etype=elem.get('type'); eid=elem.get('id')
+        if etype not in ('node','way','relation') or type(eid) is not int or eid<=0: continue
+        tags=elem.get('tags') or {}
+        name=str(tags.get('name:en') or tags.get('name') or '').strip()[:120]
+        if not name: continue
+        key=f'{etype}/{eid}'
+        if key in results: continue
+        area=str(tags.get('addr:street') or tags.get('addr:suburb') or tags.get('addr:city') or parsed['city']).strip()[:120]
+        hours=str(tags.get('opening_hours') or '').strip()[:80]
+        website=str(tags.get('website') or tags.get('contact:website') or '').strip()
+        if website:
+            try:
+                wp=urlsplit(website)
+                if wp.scheme not in ('http','https') or not wp.hostname or wp.username or wp.password: website=''
+            except ValueError: website=''
+        nkey=identity.normalize_org_name(name)
+        dup_match=''; dnc_match=''
+        if nkey:
+            for ok,orig,perm in existing:
+                if ok and (ok==nkey or difflib.SequenceMatcher(None,nkey,ok).ratio()>=0.86):
+                    if perm=='BLOCKED': dnc_match=orig; break
+                    if not dup_match: dup_match=orig
+        results[key]={
+            'osm_id':key,'name':name,'category':parsed['category'],
+            'address':_redact_contacts(area),'hours':_redact_contacts(hours),
+            'website':website[:200],'osm_url':f'https://www.openstreetmap.org/{key}',
+            'duplicate_of':dup_match,'dnc_match':dnc_match,
+        }
+        if len(results)>=max_results: break
+    return {'parsed':parsed,'results':list(results.values())}
+
+def import_osm_selected(db,user,items):
+    """Import operator-selected live OpenStreetMap listings as real organisation leads."""
+    if user['role'] not in identity.MANAGERS: raise PermissionError()
+    if not isinstance(items,list) or not 1<=len(items)<=20:
+        raise ValueError('Select between 1 and 20 organisations to import.')
+    ws=user['workspace']
+    existing=[(identity.normalize_org_name(r['name']),r['name'],r['permission']) for r in db.execute('SELECT name,permission FROM lead WHERE workspace=?',(ws,))]
+    now=int(time.time()); added=0; skipped_dnc=[]; skipped_dup=[]
+    with db:
+        for item in items:
+            if not isinstance(item,dict): continue
+            oid=str(item.get('osm_id') or '').strip()
+            name=str(item.get('name') or '').strip()[:120]
+            if not re.fullmatch(r'(?:node|way|relation)/[1-9][0-9]*',oid) or not name: continue
+            nkey=identity.normalize_org_name(name)
+            if not nkey: continue
+            if any(perm=='BLOCKED' and ok and (ok==nkey or difflib.SequenceMatcher(None,nkey,ok).ratio()>=0.86) for ok,_,perm in existing):
+                skipped_dnc.append(name); continue
+            if any(perm!='BLOCKED' and ok and (ok==nkey or difflib.SequenceMatcher(None,nkey,ok).ratio()>=0.86) for ok,_,perm in existing):
+                skipped_dup.append(name); continue
+            lid='osm:'+oid
+            cur=db.execute('INSERT OR IGNORE INTO lead(workspace,id,name,source,created_at) VALUES(?,?,?,?,?)',(ws,lid,name,'OpenStreetMap',now))
+            if not cur.rowcount:
+                skipped_dup.append(name); continue
+            meta=[x for x in (str(item.get('category') or '').strip()[:60],_redact_contacts(str(item.get('address') or '').strip())[:100]) if x]
+            web=str(item.get('website') or '').strip()[:180]
+            if web and web.startswith(('http://','https://')): meta.append('Website: '+web)
+            identity.audit(db,user,'LEAD_ADDED',f"{name} (OpenStreetMap)"+(' · '+' · '.join(meta) if meta else '')[:420],lid)
+            existing.append((nkey,name,'UNKNOWN')); added+=1
+    return {'added':added,'skipped_dnc':skipped_dnc,'skipped_dup':skipped_dup}
+
 def manual_lead(db,user,name,synthetic,source_ref,evidence):
     """Operator-entered organisation record with provenance (no personal contacts)."""
     if user['role'] not in identity.MANAGERS|{'EXECUTIVE'}: raise PermissionError()

@@ -46,7 +46,7 @@ function renderActivity(){if(!state)return;const term=($('activity-search').valu
 $('activity-search').oninput=renderActivity;
 function events(root,items,emptyMsg='No activity recorded yet.'){root.replaceChildren();if(!items.length)root.append(el('p',emptyMsg,'empty'));for(const a of items){const d=el('div',undefined,'event');d.append(el('strong',a.event.replaceAll('_',' ')),el('p',a.detail),el('small',a.actor+' · '+istStamp(a.created)));root.append(d)}}
 $('search').oninput=renderBoard;$('board-source-filter').onchange=renderBoard;
-function renderBoard(){if(!state)return;const {user,leads}=state;$('review-dupes-btn').hidden=!managers.includes(user.role);$('columns').replaceChildren();const term=$('search').value.toLowerCase(),src=$('board-source-filter').value;for(const [stage,label] of [['RESEARCH','Research'],['REVIEW','Human review'],['HANDOVER','Handover']]){const items=leads.filter(l=>l.stage===stage&&l.name.toLowerCase().includes(term)&&(src==='ALL'||l.source.includes(src)));const col=el('div',undefined,'column');const head=el('h3',label);head.append(el('span',items.length,'count'));col.append(head);if(!items.length)col.append(el('p','No organisations here.','empty'));for(const l of items){const qitem=state.qualification.items[l.id];const c=el('article',undefined,'card');const tags=el('div',undefined,'service-tags');tags.append(el('span',qualLabel(qitem?.status),qualClass(qitem?.status)));if(qitem?.dnc_name_match)tags.append(el('span','Possible DNC match','tag blocked'));c.append(tags,el('h3',l.name),el('p',l.source+' · '+(state.reports?.[l.id]?.state||'Ready')),el('p',qitem?.handover?'Sales: '+qitem.handover.sales_name:l.assigned_to?'Assigned: '+l.assigned_to+' · '+l.due:'Unassigned'));if(l.reason)c.append(el('p',l.reason));const acts=el('div',undefined,'card-actions');if(state.reports?.[l.id])acts.append(button('Dossier',()=>dossier(l),'dossier-button'));if(l.permission!=='BLOCKED'&&l.stage!=='HANDOVER'&&managers.includes(user.role))acts.append(button('Assign',()=>assignment(l)));if(l.permission!=='BLOCKED'&&l.stage!=='HANDOVER'&&(managers.includes(user.role)||user.role==='EXECUTIVE'))acts.append(button('Add note',()=>review(l)));acts.append(button('Qualify',()=>qualificationDossier(l),state.reports?.[l.id]?'':'span-2'));c.append(acts);col.append(c)}$('columns').append(col)}}
+function renderBoard(){if(!state)return;const {user,leads}=state;const isMgr=managers.includes(user.role);$('review-dupes-btn').hidden=!isMgr;$('board-find-btn').hidden=!isMgr;$('import-csv-btn').hidden=!isMgr;$('manual-lead-btn').hidden=!isMgr;$('columns').replaceChildren();const term=$('search').value.trim().toLowerCase(),src=$('board-source-filter').value,filtered=Boolean(term||src!=='ALL');for(const [stage,label] of [['RESEARCH','Research'],['REVIEW','Human review'],['HANDOVER','Handover']]){const items=leads.filter(l=>l.stage===stage&&l.name.toLowerCase().includes(term)&&(src==='ALL'||l.source.includes(src)));const col=el('div',undefined,'column');const head=el('h3',label);head.append(el('span',items.length,'count'));col.append(head);if(!items.length){let msg='No organisations here.';if(stage==='RESEARCH'&&!leads.length)msg=isMgr?'No saved leads yet. Click "Find new leads" above to search free OpenStreetMap (24 business types) or Google Places.':'No leads assigned to you yet. Ask your Head or CEO to find and assign organisations to your queue.';else if(filtered)msg='No saved leads match this filter.';col.append(el('p',msg,'empty'))}for(const l of items){const qitem=state.qualification.items[l.id];const c=el('article',undefined,'card');const tags=el('div',undefined,'service-tags');tags.append(el('span',qualLabel(qitem?.status),qualClass(qitem?.status)));if(qitem?.dnc_name_match)tags.append(el('span','Possible DNC match','tag blocked'));c.append(tags,el('h3',l.name),el('p',l.source+' · '+(state.reports?.[l.id]?.state||'Ready')),el('p',qitem?.handover?'Sales: '+qitem.handover.sales_name:l.assigned_to?'Assigned: '+l.assigned_to+' · '+l.due:'Unassigned'));if(l.reason)c.append(el('p',l.reason));const acts=el('div',undefined,'card-actions');if(state.reports?.[l.id])acts.append(button('Dossier',()=>dossier(l),'dossier-button'));if(l.permission!=='BLOCKED'&&l.stage!=='HANDOVER'&&isMgr)acts.append(button('Assign',()=>assignment(l)));if(l.permission!=='BLOCKED'&&l.stage!=='HANDOVER'&&(isMgr||user.role==='EXECUTIVE'))acts.append(button('Add note',()=>review(l)));acts.append(button('Qualify',()=>qualificationDossier(l),state.reports?.[l.id]?'':'span-2'));c.append(acts);col.append(c)}$('columns').append(col)}}
 function renderTeam(){const {user,team}=state;$('members').replaceChildren();$('add-member').hidden=!['CEO','HR'].includes(user.role);$('workspace-policy-btn').hidden=user.role!=='CEO';for(const m of team){const c=el('article',undefined,'person');c.append(el('div',m.name.slice(0,2).toUpperCase(),'avatar'),el('h3',m.name),el('p',roles[m.role]+' · '+m.username),el('span',(m.active?'Active':'Inactive')+(m.active_sessions?' · '+m.active_sessions+' session(s)':''),'tag'));if(m.must_change_password)c.append(el('small','Password change required','muted'));if(['CEO','HR'].includes(user.role)&&m.role!=='CEO'&&!(user.role==='HR'&&m.role==='HR')){const b=el('button',m.active?'Deactivate':'Reactivate');b.onclick=()=>{const impact=m.active?['Impact: revokes '+m.active_sessions+' active session(s), removes '+state.leads.filter(l=>l.member_id===m.id).length+' active lead assignment(s), cancels incomplete tasks/drafts, and returns unclosed sales handovers.']:['Restores login access. Assignments must be reassigned manually.'];openForm(b.textContent+' '+m.name,[el('p',impact[0])],async()=>api('member-active',{member:m.id,active:!m.active}))};c.append(b)}if(user.role==='CEO'&&m.role!=='CEO'){const reset=button('Reset password',()=>openForm('Reset password · '+m.name,[el('p','All active sessions for this member will be revoked and they will be flagged to change password.'),field('new_password','Temporary password (12–128 chars)','password')],d=>api('reset-password',{member:m.id,new_password:d.new_password})));const revoke=button('Revoke sessions',()=>openForm('Revoke sessions · '+m.name,[el('p','Immediately signs out '+m.name+' from all browsers.')],()=>api('session-revoke',{member:m.id})));c.append(reset,revoke)}$('members').append(c)}}
 $('workspace-policy-btn').onclick=()=>{const wp=state.workspace_policy||{require_two_person:false,idle_timeout:7200};const two=field('require_two_person','Two-person approval on ORG records','select',[['no','Off — single operator allowed'],['yes','On — preparer cannot self-approve']]);two.querySelector('select').value=wp.require_two_person?'yes':'no';const idle=field('idle_timeout','Idle session timeout (seconds, 300–28800)','number');const n=idle.querySelector('input');n.min=300;n.max=28800;n.value=wp.idle_timeout;openForm('Workspace security policy',[two,idle],d=>api('workspace-policy',{require_two_person:d.require_two_person==='yes',idle_timeout:Number(d.idle_timeout)}))};
 $('change-password').onclick=()=>{const items=[el('p',state?.user.must_change_password?'Your administrator assigned a temporary password. Please set your own password (12–128 characters) to continue.':'Other browser sessions for your account will be revoked when you save a new password.'),field('current_password','Current password','password'),field('new_password','New password (12–128 chars)','password')];if(!forcePwLock)items.push(button('Sign out other devices now',async()=>{try{await api('session-revoke',{});showNotice('Other browser sessions signed out.');$('modal').close();await refresh()}catch(e){$('form-error').textContent=e.message}}));else items.push(button('Sign out instead',async()=>{try{await api('logout',{});signIn()}catch(e){$('form-error').textContent=e.message}}));openForm('Change your password',items,d=>api('change-password',d))};
@@ -275,6 +275,63 @@ function openPlacesSearch(){
   return {__keepModal:true};
  });
 }
+function openOsmLiveSearch(prefill=''){
+ const qf=field('query','Business type & city','text');
+ qf.querySelector('input').value=prefill||'';
+ qf.querySelector('input').placeholder='e.g. furniture shops in Vijayawada, salons in Kochi, gyms in Hyderabad';
+ const nf=field('max_results','Max results (1–20)','number');const nn=nf.querySelector('input');nn.min=1;nn.max=20;nn.step=1;nn.value=10;
+ const topItems=[el('p','Free live search via OpenStreetMap (ODbL) — supports 24 business types including furniture shops, hospitals, dentists, pharmacies, banks, hotels, restaurants, salons, gyms, supermarkets, electronics, jewellers, clothes, hardware, car showrooms & real estate.'),qf,nf];
+ if(state?.places?.configured){
+  topItems.push(button('Switch to Google Places (BYOK)',openPlacesSearch));
+ }
+ openForm('Find new leads (Free · OpenStreetMap)',topItems,async d=>{
+  const res=await api('osm-search',{query:d.query,max_results:Number(d.max_results)});
+  const list=res.results||[],p=res.parsed||{};
+  const nodes=[el('p',plural(list.length,'organisation')+' found for '+p.category+' in '+p.city+', '+p.region)];
+  if(!list.length){
+   nodes.push(el('p','No named OpenStreetMap listings found for that query in '+p.city+'. Try another city or configure Google Places (BYOK) in AI Research.','empty'));
+  }else{
+   const wrap=el('div',undefined,'places-list');
+   const picks=[];
+   for(const item of list){
+    const row=el('div',undefined,'places-item'+(item.dnc_match?' blocked':''));
+    const cb=document.createElement('input');cb.type='checkbox';
+    cb.disabled=Boolean(item.dnc_match||item.duplicate_of);
+    cb.checked=!cb.disabled;
+    const body=el('div',undefined,'places-item-body');
+    const meta=[item.category,item.address,item.hours].filter(Boolean).join(' · ');
+    body.append(el('strong',item.name),el('small',meta));
+    const tags=el('div',undefined,'service-tags');
+    if(item.dnc_match)tags.append(el('span','DNC match: '+item.dnc_match,'tag blocked'));
+    else if(item.duplicate_of)tags.append(el('span','Duplicate of: '+item.duplicate_of,'tag warn'));
+    const links=el('div',undefined,'dossier-actions');
+    if(item.website){const wa=el('a','Website ↗','dossier-link-btn');wa.href=item.website;wa.target='_blank';wa.rel='noopener noreferrer';links.append(wa)}
+    if(item.osm_url){const ma=el('a','OpenStreetMap ↗','dossier-link-btn');ma.href=item.osm_url;ma.target='_blank';ma.rel='noopener noreferrer';links.append(ma)}
+    if(tags.children.length)body.append(tags);
+    if(links.children.length)body.append(links);
+    row.append(cb,body);wrap.append(row);picks.push({cb,item});
+   }
+   nodes.push(wrap);
+   const acts=el('div',undefined,'dossier-actions');
+   acts.append(button('Import selected',async()=>{
+    const chosen=picks.filter(x=>x.cb.checked).map(x=>x.item);
+    if(!chosen.length){$('form-error').textContent='Select at least one organisation to import.';return}
+    try{
+     const done=await api('osm-import',{items:chosen});
+     $('modal').close();
+     showNotice('Imported '+plural(done.added,'organisation')+' from OpenStreetMap'+(done.skipped_dup.length?' ('+done.skipped_dup.length+' dup skipped)':'')+(done.skipped_dnc.length?' ('+done.skipped_dnc.length+' DNC blocked)':'')+'.',done.skipped_dnc.length>0);
+     await refresh();
+    }catch(err){$('form-error').textContent=err.message}
+   },'primary'),button('New search',()=>openOsmLiveSearch(d.query)));
+   nodes.push(acts);
+  }
+  submitAction=null;modalBackFn=()=>openOsmLiveSearch(d.query);$('modal-back').hidden=false;$('save-action').hidden=true;
+  $('modal-title').textContent='OpenStreetMap results';$('fields').replaceChildren(...nodes);$('form-error').textContent='';
+  return {__keepModal:true};
+ });
+}
+$('osm-live-btn').onclick=()=>openOsmLiveSearch('');
+$('board-find-btn').onclick=()=>openOsmLiveSearch($('search').value.trim());
 $('places-search-btn').onclick=openPlacesSearch;
 $('edit-profile').onclick=()=>{
  const p=state.research.profile,fields=[field('company','Company name'),field('services','Services (one per line)','textarea'),field('ideal_client','Ideal customer profile','textarea')];
