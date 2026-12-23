@@ -10,6 +10,7 @@ import workstation
 import emaildesk
 import salesdesk
 import commandcentre
+import places
 from urllib.parse import urlsplit, parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -316,7 +317,7 @@ class Handler(BaseHTTPRequestHandler):
             svg=(ROOT/'favicon.svg').read_bytes()
             return self.respond(200,svg,'image/svg+xml',extra_headers={'Cache-Control':'public, max-age=86400'})
         if self.path=='/api/health':
-            return self.respond(200,{'ok':True,'version':'22.0','outreach_enabled':False,'schedule':'24/7'})
+            return self.respond(200,{'ok':True,'version':'23.0','outreach_enabled':False,'schedule':'24/7'})
         valid_sections={'/api/section/'+s for s in ('bootstrap','leads','research','qualification','workstation','email','sales','activity','team')}
         if self.path!='/api/office' and path.path not in ('/api/command-centre','/api/export/pipeline.csv','/api/duplicates') and path.path not in valid_sections: return self.respond(404,{'error':'Not found'})
         with self.open_db() as db:
@@ -414,7 +415,8 @@ class Handler(BaseHTTPRequestHandler):
                        WHERE a.workspace=? AND a.lead_id IN ({placeholders}){sales_filter}
                        ORDER BY a.id DESC LIMIT 100''',[user['workspace'],*ids])]
             wp=identity.workspace_policy(db,user['workspace']) if user['role'] in {'CEO','HEAD'} else None
-            payload={'as_of':now_ts,'user':dict(user),'workspace_policy':wp,'leads':leads,'team':identity.team(db,user),'activity':activity,'research':research.campaign_view(db,user),'reports':research.reports(db,user,leads),'qualification':qualification.view(db,user,leads),'workstation':workstation.view(db,user),'email':emaildesk.view(db,user),'sales':salesdesk.view(db,user)}
+            pstatus=places.public_status(getattr(self.server,'places_cfg_path',None)) if user['role'] in identity.MANAGERS else None
+            payload={'as_of':now_ts,'user':dict(user),'workspace_policy':wp,'places':pstatus,'leads':leads,'team':identity.team(db,user),'activity':activity,'research':research.campaign_view(db,user),'reports':research.reports(db,user,leads),'qualification':qualification.view(db,user,leads),'workstation':workstation.view(db,user),'email':emaildesk.view(db,user),'sales':salesdesk.view(db,user)}
         return self.respond(200,payload)
 
     def do_POST(self):
@@ -481,6 +483,23 @@ class Handler(BaseHTTPRequestHandler):
                 elif self.path=='/api/audit-website':
                     if user['role'] not in identity.MANAGERS|{'EXECUTIVE'}: raise PermissionError()
                     res=research.audit_website(data['url'])
+                    return self.respond(200,res)
+                elif self.path=='/api/places-config':
+                    if user['role']!='CEO': raise PermissionError()
+                    cfg_p=getattr(self.server,'places_cfg_path',None)
+                    if data.get('action')=='clear':
+                        st=places.clear_config(cfg_p)
+                        with db: identity.audit(db,user,'PLACES_KEY_REMOVED','Removed BYOK Google Places API key')
+                        return self.respond(200,{'ok':True,'places':st})
+                    st=places.save_config(data.get('api_key',''),int(data.get('daily_cap',places.DEFAULT_DAILY_CAP)),cfg_p)
+                    with db: identity.audit(db,user,'PLACES_KEY_SAVED',f"Saved BYOK Google Places key ({st['masked_key']}, cap {st['daily_cap']}/day)")
+                    return self.respond(200,{'ok':True,'places':st})
+                elif self.path=='/api/places-search':
+                    cfg_p=getattr(self.server,'places_cfg_path',None)
+                    res=places.search_places(db,user,data.get('query',''),int(data.get('max_results',10)),cfg_path=cfg_p)
+                    return self.respond(200,res)
+                elif self.path=='/api/places-import':
+                    res=places.import_selected(db,user,data.get('items',[]))
                     return self.respond(200,res)
                 elif self.path=='/api/research-retry':
                     research.retry_research(db,user,data['lead'])

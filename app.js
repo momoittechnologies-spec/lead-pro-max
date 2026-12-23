@@ -163,6 +163,15 @@ function renderResearch(){
  $('worker-detail').textContent=w?w.mode+' · 24/7 mode · Last heartbeat '+istStamp(w.updated):'Start the worker anytime (runs 24/7).';
  $('worker-sidebar').textContent=status==='RECENT_HEARTBEAT'?'Worker '+w.state.toLowerCase().replaceAll('_',' '):'Worker '+label.toLowerCase();
  $('campaigns').replaceChildren();
+ const pp=$('places-panel'),ps=state.places;
+ if(pp&&ps&&managers.includes(state.user.role)){
+  pp.hidden=false;
+  const st=$('places-status');
+  st.textContent=ps.configured?('Configured · '+ps.masked_key+' · '+ps.used_today+'/'+ps.daily_cap+' today'):'Not configured · ₹0 default';
+  st.className=ps.configured?'tag ready':'tag';
+  $('places-config-btn').hidden=state.user.role!=='CEO';
+  $('places-search-btn').disabled=!ps.configured;
+ }else if(pp){pp.hidden=true}
  if(!r.campaigns.length)$('campaigns').append(el('p','No campaigns yet. Type a plain-English request above to discover your first batch!','empty'));
  for(const c of r.campaigns){
   const box=el('article',undefined,'panel campaign-card');const head=el('div',undefined,'section-head');
@@ -200,6 +209,73 @@ async function runSmartPreview(queryText){
 $('smart-form').addEventListener('submit',e=>{e.preventDefault();runSmartPreview($('smart-input').value.trim())});
 document.querySelectorAll('.chip-btn').forEach(b=>b.onclick=()=>{$('smart-input').value=b.dataset.q;runSmartPreview(b.dataset.q)});
 $('refresh-research').onclick=refresh;
+$('places-config-btn').onclick=()=>{
+ const ps=state.places||{daily_cap:50};
+ const keyField=field('api_key','Google Places API (New) key (stored privately in .data/places.json)','password');
+ keyField.querySelector('input').placeholder=ps.configured?'Enter new key to replace '+ps.masked_key:'AIza...';
+ const capField=field('daily_cap','Daily search cap (1–500)','number');
+ const cn=capField.querySelector('input');cn.min=1;cn.max=500;cn.step=1;cn.value=ps.daily_cap||50;
+ const items=[el('p',ps.source==='env'?'Note: LPM_GOOGLE_PLACES_KEY environment variable is currently active and overrides the saved file key.':'Your key is never sent back to the browser or saved in SQLite backups. Enable "Places API (New)" in Google Cloud Console.'),keyField,capField];
+ if(ps.configured&&ps.source==='file'){
+  items.push(button('Remove saved key',async()=>{if(!confirm('Remove the saved Google Places API key?'))return;try{await api('places-config',{action:'clear'});$('modal').close();showNotice('Google Places API key removed.');await refresh()}catch(err){$('form-error').textContent=err.message}},'card-danger'));
+ }
+ openForm('Configure Google Places API (BYOK)',items,d=>api('places-config',{api_key:d.api_key,daily_cap:Number(d.daily_cap)}));
+};
+function openPlacesSearch(){
+ const qf=field('query','Search query','text');qf.querySelector('input').placeholder='e.g. multi-specialty hospitals in Vijayawada';
+ const nf=field('max_results','Max results (1–20)','number');const nn=nf.querySelector('input');nn.min=1;nn.max=20;nn.step=1;nn.value=10;
+ openForm('Search official Google Places API',[el('p','Preview live organisation listings before importing. Fuzzy duplicates and Do-Not-Contact matches are flagged automatically.'),qf,nf],async d=>{
+  const res=await api('places-search',{query:d.query,max_results:Number(d.max_results)});
+  const list=res.results||[];
+  const nodes=[el('p',plural(list.length,'listing')+' found · Usage today: '+res.used_today+'/'+res.daily_cap)];
+  if(!list.length){
+   nodes.push(el('p','No matching places returned.','empty'));
+  }else{
+   const wrap=el('div',undefined,'places-list');
+   const picks=[];
+   for(const item of list){
+    const row=el('div',undefined,'places-item'+(item.dnc_match?' blocked':''));
+    const cb=document.createElement('input');cb.type='checkbox';
+    cb.disabled=Boolean(item.dnc_match||item.duplicate_of);
+    cb.checked=!cb.disabled;
+    const body=el('div',undefined,'places-item-body');
+    const title=el('strong',item.name);
+    const metaParts=[];
+    if(item.category)metaParts.push(item.category);
+    if(item.rating!==null)metaParts.push('★ '+item.rating+(item.review_count!==null?' ('+item.review_count+')':''));
+    const tags=el('div',undefined,'service-tags');
+    if(item.dnc_match)tags.append(el('span','DNC match: '+item.dnc_match,'tag blocked'));
+    else if(item.duplicate_of)tags.append(el('span','Duplicate of: '+item.duplicate_of,'tag warn'));
+    body.append(title,el('small',metaParts.join(' · ')||item.address||''));
+    if(item.address&&metaParts.length)body.append(el('small',item.address));
+    const links=el('div',undefined,'dossier-actions');
+    if(item.website){const wa=el('a','Website ↗','dossier-link-btn');wa.href=item.website;wa.target='_blank';wa.rel='noopener noreferrer';links.append(wa)}
+    if(item.maps_uri){const ma=el('a','Google Maps ↗','dossier-link-btn');ma.href=item.maps_uri;ma.target='_blank';ma.rel='noopener noreferrer';links.append(ma)}
+    if(tags.children.length)body.append(tags);
+    if(links.children.length)body.append(links);
+    row.append(cb,body);wrap.append(row);
+    picks.push({cb,item});
+   }
+   nodes.push(wrap);
+   const acts=el('div',undefined,'dossier-actions');
+   acts.append(button('Import selected',async()=>{
+    const chosen=picks.filter(x=>x.cb.checked).map(x=>x.item);
+    if(!chosen.length){$('form-error').textContent='Select at least one place to import.';return}
+    try{
+     const done=await api('places-import',{items:chosen});
+     $('modal').close();
+     showNotice('Imported '+plural(done.added,'organisation')+' from Google Places'+(done.skipped_dup.length?' ('+done.skipped_dup.length+' dup skipped)':'')+(done.skipped_dnc.length?' ('+done.skipped_dnc.length+' DNC blocked)':'')+'.',done.skipped_dnc.length>0);
+     await refresh();
+    }catch(err){$('form-error').textContent=err.message}
+   },'primary'),button('New search',openPlacesSearch));
+   nodes.push(acts);
+  }
+  submitAction=null;modalBackFn=openPlacesSearch;$('modal-back').hidden=false;$('save-action').hidden=true;
+  $('modal-title').textContent='Google Places results';$('fields').replaceChildren(...nodes);$('form-error').textContent='';
+  return {__keepModal:true};
+ });
+}
+$('places-search-btn').onclick=openPlacesSearch;
 $('edit-profile').onclick=()=>{
  const p=state.research.profile,fields=[field('company','Company name'),field('services','Services (one per line)','textarea'),field('ideal_client','Ideal customer profile','textarea')];
  fields[0].querySelector('input').value=p?.company||'';fields[1].querySelector('textarea').value=p?.services.join('\n')||'';fields[2].querySelector('textarea').value=p?.ideal_client||'';
