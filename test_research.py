@@ -396,3 +396,69 @@ class Research(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx:
             emaildesk.validate_text('Hello','Visit https://example.org for details')
         self.assertIn('https://example.org',str(ctx.exception))
+
+    def test_phase22_osm_tags_universal_csv_and_website_audit(self):
+        import io
+        from unittest.mock import patch
+        # 1. Richer OSM org tags kept; phone/email strictly dropped.
+        payload={'elements':[{
+            'type':'node','id':12345,
+            'tags':{
+                'name':'City Care Hospital','addr:city':'Vijayawada','addr:street':'MG Road',
+                'operator':'City Care Trust','healthcare:speciality':'cardiology','beds':'120',
+                'opening_hours':'24/7','website':'https://citycare.example.org',
+                'phone':'+91 9876543210','email':'admin@citycare.example.org',
+            }
+        }]}
+        items=research.parse_overpass(payload,'HEALTHCARE',5,'Andhra Pradesh','Vijayawada')
+        self.assertEqual(len(items),1)
+        ev=items[0]['evidence']
+        for expected in ('MG Road','City Care Trust','cardiology','Beds: 120','24/7','https://citycare.example.org'):
+            self.assertIn(expected,ev)
+        self.assertNotIn('9876543210',ev)
+        self.assertNotIn('admin@citycare',ev)
+
+        # 2. Universal CSV column mapper accepts title/website/category/city/rating and ignores private columns.
+        csv_text=(
+            'title,website,category,city,rating,email,phone,linkedin\n'
+            'Apex Diagnostics,apexdiag.example.org,Diagnostics,Kochi,4.6,test@apex.example,9876543210,https://linkedin.com/in/x\n'
+        )
+        prev=research.import_csv(self.db,self.manager,csv_text,False,'https://directory.example.org',dry_run=True)
+        self.assertEqual(prev['will_add'],1)
+        self.assertEqual(prev['preview'][0]['name'],'Apex Diagnostics')
+        self.assertEqual(prev['preview'][0]['source_ref'],'https://apexdiag.example.org')
+        self.assertIn('Category: Diagnostics',prev['preview'][0]['note'])
+        self.assertIn('City: Kochi',prev['preview'][0]['note'])
+        self.assertIn('Rating: 4.6',prev['preview'][0]['note'])
+        self.assertEqual(set(prev['ignored_columns']),{'email','phone','linkedin'})
+
+        # 3. Digital gap website audit detects missing viewport/booking, old copyright, contact page & redacts PII.
+        class _FakeResp(io.BytesIO):
+            def __init__(self, body, ctype='text/html; charset=utf-8'):
+                super().__init__(body)
+                self.headers={'Content-Type':ctype}
+            def __enter__(self): return self
+            def __exit__(self,*a): return False
+        class _FakeOpener:
+            def open(self, req, timeout=10):
+                if req.full_url.endswith('/robots.txt'):
+                    return _FakeResp(b'User-agent: *\nAllow: /\n','text/plain')
+                html=(
+                    '<html><head><title>Sample Clinic</title></head>'
+                    '<body>Welcome to Sample Clinic. Contact hello@sample.org or 9876543210. '
+                    '<a href="/contact-us">Contact</a> Copyright 2021 Sample Clinic</body></html>'
+                ).encode('utf-8')
+                return _FakeResp(html)
+        with patch.object(research,'_check_public_host',return_value=research.urlsplit('http://sampleclinic.example.org/')):
+            aud=research.audit_website('http://sampleclinic.example.org/',check_robots=True,opener=_FakeOpener())
+        self.assertFalse(aud['https'])
+        self.assertFalse(aud['mobile_viewport'])
+        self.assertFalse(aud['has_booking_or_portal'])
+        self.assertTrue(aud['has_contact_page'])
+        self.assertEqual(aud['contact_url'],'http://sampleclinic.example.org/contact-us')
+        self.assertEqual(aud['copyright_year'],2021)
+        self.assertIn('[redacted-email]',aud['excerpt'])
+        self.assertIn('[redacted-phone]',aud['excerpt'])
+        self.assertTrue(any('HTTPS' in g for g in aud['gaps']))
+        self.assertTrue(any('viewport' in g for g in aud['gaps']))
+        self.assertTrue(any('2021' in g for g in aud['gaps']))

@@ -58,6 +58,7 @@ function showCsvPreview(r,draft){
  for(const [lbl,n,cls] of [['Ready to import',r.will_add,'ready'],['Fuzzy duplicates',r.duplicates.length,'warn'],['DNC blocked',r.dnc_warnings.length,'blocked'],['Errors',r.errors.length,r.errors.length?'blocked':'']]){
   const chip=el('span',lbl+': '+n,'tag'+(cls?' '+cls:''));summary.append(chip)
  }
+ if(r.ignored_columns?.length)summary.append(el('span','Private cols ignored: '+r.ignored_columns.join(', '),'tag warn'));
  nodes.push(summary);
  const group=(title,items,fmt)=>{if(!items.length)return;const g=el('div',undefined,'csv-preview-group');g.append(el('h3',title));const ul=el('ul',undefined,'csv-preview-list');for(const it of items)ul.append(el('li',fmt(it)));g.append(ul);nodes.push(g)};
  group('Ready to import (preview)',r.preview||[],x=>x.name+(x.note?' — '+x.note:''));
@@ -84,8 +85,8 @@ function openCsvImport(draft={}){
  if(draft.synthetic)syn.querySelector('select').value=draft.synthetic;
  const ref=field('source_ref','Batch provenance URL or fictional reference');
  if(draft.source_ref)ref.querySelector('input').value=draft.source_ref;
- const csv=field('csv_text','CSV rows (header must include name; optional: source_ref, note — email/phone ignored)','textarea');
- csv.querySelector('textarea').placeholder='name,note\nSunrise Hospital,Multi-specialty clinic';
+ const csv=field('csv_text','CSV rows (accepts name / title / company; optional website, category, city, address, rating, note)','textarea');
+ csv.querySelector('textarea').placeholder='title,website,category,city,rating\nSunrise Hospital,https://sunrise.example,Hospital,Vijayawada,4.4';
  if(draft.csv_text)csv.querySelector('textarea').value=draft.csv_text;
  const mode=field('action','Step','select',[['preview','Preview first (dry run — no writes)'],['import','Import clean non-duplicate rows']]);
  if(draft.action)mode.querySelector('select').value=draft.action;
@@ -232,14 +233,54 @@ $('new-campaign').onclick=()=>{
  const items=[field('title','Campaign name'),field('sector','Industry','select',state.research.sectors.map(s=>[s.id,s.name])),regionField,srcField,cityField,limit,offset,subField,approveField];
  openForm('New discovery campaign',items,d=>{if((d.source==='WIKIDATA'||d.source==='OVERPASS')&&d.approve_public_source!=='yes')throw Error('Confirm public-source discovery or choose Synthetic.');return api('campaign',{...d,city:d.source==='OVERPASS'?(d.city||''):'',limit_count:Number(d.limit_count),query_offset:Number(d.query_offset||0),include_subclasses:d.include_subclasses==='yes',approve_public_source:d.approve_public_source==='yes'})})
 };
+function extractListedWebsite(text){
+ const m=String(text||'').match(/Listed website \(not checked\):\s*(https?:\/\/[^\s]+?)\.?(?:\s|$)/i);
+ return m?m[1].replace(/\.$/,''):'';
+}
+function openWebsiteAudit(l,prefill='',backFn=null){
+ const urlField=field('url','Official public website URL','url');
+ urlField.querySelector('input').value=prefill||'';
+ urlField.querySelector('input').placeholder='https://examplehospital.in';
+ openForm('Website digital gap audit · '+l.name,[el('p','Checks HTTPS, mobile viewport, SEO description, booking/portal cues, contact page, and outdated copyright year. Respects robots.txt and redacts contact info.'),urlField],async d=>{
+  const res=await api('audit-website',{url:d.url.trim()});
+  const nodes=[];
+  if(res.title)nodes.push(el('p','Page title: '+res.title,'muted'));
+  const gWrap=el('div',undefined,'service-tags');
+  for(const g of (res.gaps||[]))gWrap.append(el('span',g,'tag warn'));
+  for(const s of (res.strengths||[]))gWrap.append(el('span','✓ '+s,'tag ready'));
+  nodes.push(el('h3','Digital gap & pitch signals'),gWrap);
+  if(res.contact_url){const cl=el('a','Open public contact page ↗','dossier-link-btn');cl.href=res.contact_url;cl.target='_blank';cl.rel='noopener noreferrer';nodes.push(cl)}
+  if(res.excerpt)nodes.push(el('h3','Redacted page excerpt'),el('p',res.excerpt));
+  const acts=el('div',undefined,'dossier-actions');
+  acts.append(button('Audit another URL',()=>openWebsiteAudit(l,res.url,backFn)));
+  nodes.push(acts);
+  submitAction=null;modalBackFn=backFn;$('modal-back').hidden=!backFn;$('save-action').hidden=true;
+  $('modal-title').textContent='Website audit · '+l.name;$('fields').replaceChildren(...nodes);$('form-error').textContent='';
+  return {__keepModal:true};
+ },backFn);
+}
 function dossier(l){
- submitAction=null;const d=state.reports[l.id],r=d.report, nodes=[];
+ submitAction=null;modalBackFn=null;$('modal-back').hidden=true;const d=state.reports[l.id],r=d.report, nodes=[];
  const block=(title,value)=>{const b=el('div',undefined,'dossier-block');b.append(el('h3',title),el('p',value));nodes.push(b)};
  block(d.source==='WIKIDATA'?'Structured source snapshot':d.source==='OVERPASS'?'OpenStreetMap source snapshot':'Synthetic source facts',d.evidence);block('Collected',istStamp(d.collected));
- if(d.source_url&&/^https:\/\/www\.(?:wikidata\.org\/wiki\/Q[1-9][0-9]*|openstreetmap\.org\/(?:node|way|relation)\/[1-9][0-9]*)$/.test(d.source_url)){const link=el('a',d.source==='OVERPASS'?'Open OpenStreetMap source':'Open Wikidata source');link.href=d.source_url;link.target='_blank';link.rel='noopener noreferrer';nodes.push(link)}
+ const links=el('div',undefined,'dossier-actions');
+ const addLink=(label,href)=>{const a=el('a',label,'dossier-link-btn');a.href=href;a.target='_blank';a.rel='noopener noreferrer';links.append(a)};
+ if(d.source_url&&/^https:\/\/www\.(?:wikidata\.org\/wiki\/Q[1-9][0-9]*|openstreetmap\.org\/(?:node|way|relation)\/[1-9][0-9]*)$/.test(d.source_url)){addLink(d.source==='OVERPASS'?'OpenStreetMap ↗':'Wikidata ↗',d.source_url)}
+ const listedUrl=extractListedWebsite(d.evidence);
+ if(listedUrl&&/^https?:\/\//i.test(listedUrl))addLink('Official website ↗',listedUrl);
+ if(d.source!=='DEMO'){
+  addLink('Search web ↗','https://www.google.com/search?q='+encodeURIComponent(l.name+' official website'));
+  addLink('Public leadership ↗','https://www.google.com/search?q='+encodeURIComponent(l.name+' leadership OR director'));
+ }
+ if(links.children.length)nodes.push(links);
  if(d.source==='DEMO')block('Source type','Fictional data. Do not use for actual sales.');
  if(r?.status==='HUMAN_REVIEW_REQUIRED'){block('Analysis mode',r.model==='SIMULATED'?'Simulated analysis — not a model result':r.model+(r.duration_ms?` · ${(r.duration_ms/1000).toFixed(1)}s`:''));block('Exact snapshot excerpt',r.evidence_quote);block('Exploratory service hypothesis',r.service_hypothesis);block('Human research question',r.research_question);block('Buying intent','Unknown. No confirmed requirement.');if(r.low_info_quote)nodes.push(el('p','Source snapshot is minimal — validate manually during review.','tag warn'));if(managers.includes(state.user.role)||state.user.role==='EXECUTIVE'){const fb=el('div',undefined,'dossier-actions');fb.append(el('small','Rate AI output:'));for(const [val,lbl] of [['USEFUL','Useful'],['NEEDS_EDIT','Needs edit'],['INACCURATE','Inaccurate']])fb.append(button(lbl,async()=>{try{await api('ai-feedback',{target_kind:'RESEARCH',target_id:l.id,rating:val});$('notice').textContent='AI feedback saved locally.'}catch(err){$('form-error').textContent=err.message}}));nodes.push(fb)}}
  else block('Research state',(r?.error_code?r.error_code+': ':'')+(r?.message||d.state));
+ if(d.source!=='DEMO'&&(managers.includes(state.user.role)||state.user.role==='EXECUTIVE')){
+  const auditRow=el('div',undefined,'dossier-actions');
+  auditRow.append(button('Audit website gaps',()=>openWebsiteAudit(l,listedUrl,()=>dossier(l)),'primary'));
+  nodes.push(auditRow);
+ }
  $('modal-title').textContent=l.name;$('fields').replaceChildren(...nodes);$('form-error').textContent='';$('save-action').hidden=true;
  if(r?.status==='ERROR'&&managers.includes(state.user.role)&&l.permission!=='BLOCKED'){
    const retry=el('button','Retry failed research');retry.type='button';retry.onclick=async()=>{try{await api('research-retry',{lead:l.id});$('modal').close();await refresh()}catch(err){$('form-error').textContent=err.message}}; $('fields').append(retry)

@@ -336,6 +336,18 @@ def parse_overpass(payload,sector,count,region=REGION,city=''):
         area=str(tags.get('addr:city') or tags.get('addr:district') or tags.get('addr:suburb') or city or '').strip()
         if area and len(area)<=100:
             parts.append(f'Area: {area}.')
+        for tag_key,label in (
+            ('addr:street','Street'),
+            ('operator','Operator'),
+            ('brand','Brand'),
+            ('healthcare:speciality','Speciality'),
+            ('beds','Beds'),
+            ('opening_hours','Hours'),
+        ):
+            val=str(tags.get(tag_key) or '').strip()
+            if val and len(val)<=100:
+                val=_redact_contacts(' '.join(val.split()))
+                parts.append(f'{label}: {val}.')
         website=str(tags.get('website') or tags.get('contact:website') or '').strip()
         if website and len(website)<=200 and not any(ch.isspace() for ch in website):
             try:
@@ -653,8 +665,32 @@ def duplicate_candidates(db,user,threshold=0.86,limit=50):
     pairs.sort(key=lambda p:(not p['dnc_conflict'],-p['ratio'],p['a_name'].casefold(),p['b_name'].casefold()))
     return pairs[:max(0,int(limit))]
 
+_CSV_NAME_ALIASES=('name','title','business_name','company','organisation','organization','org_name')
+_CSV_REF_ALIASES=('source_ref','source_url','website','url','site','domain')
+_CSV_NOTE_FIELDS=(('note',''),('notes',''),('description',''),('category','Category'),('type','Type'),('city','City'),('address','Address'),('full_address','Address'),('rating','Rating'),('review_count','Reviews'),('reviews','Reviews'))
+_CSV_IGNORED_HINT=('email','emails','mail','phone','phones','telephone','tel','mobile','cell','contact','contact_number','whatsapp','linkedin','owner','ceo','founder','director','person','first_name','last_name')
+
+def _first_alias(norm_row, aliases):
+    for k in aliases:
+        v=norm_row.get(k,'').strip()
+        if v: return v
+    return ''
+
+def _build_csv_note(norm_row):
+    bits=[]
+    for key,label in _CSV_NOTE_FIELDS:
+        val=norm_row.get(key,'').strip()
+        if not val: continue
+        val=' '.join(val.split())
+        bits.append(f'{label}: {val}' if label else val)
+    return _redact_contacts(' · '.join(bits))[:400]
+
 def import_csv(db,user,csv_text,synthetic,source_ref,dry_run=True):
-    """Provenance-tagged org CSV import (max 100 rows). Ignores email/phone/contact columns."""
+    """Provenance-tagged org CSV import (max 100 rows) with universal column mapping.
+
+    Accepts aliases like title/company/business_name, website/url, category/city/rating.
+    Automatically ignores personal contact columns (email/phone/mobile/linkedin/etc.).
+    """
     if user['role'] not in identity.MANAGERS: raise PermissionError()
     if type(synthetic) is not bool or type(dry_run) is not bool: raise ValueError('Invalid import flags')
     if not isinstance(csv_text,str) or not csv_text.strip() or len(csv_text)>60000:
@@ -665,8 +701,10 @@ def import_csv(db,user,csv_text,synthetic,source_ref,dry_run=True):
         if parsed.scheme not in ('http','https') or not parsed.hostname or parsed.username or parsed.password:
             raise ValueError('Provide a public provenance URL for organisation records.')
     reader=csv.DictReader(io.StringIO(csv_text.strip()))
-    if not reader.fieldnames or 'name' not in [f.strip().lower() for f in reader.fieldnames if f]:
-        raise ValueError('CSV header must include a "name" column (optional: source_ref, note).')
+    headers=[f.strip().lower() for f in (reader.fieldnames or []) if f and f.strip()]
+    if not headers or not any(h in headers for h in _CSV_NAME_ALIASES):
+        raise ValueError('CSV header must include an organisation name column (e.g. name, title, or company).')
+    ignored_columns=[h for h in headers if h in _CSV_IGNORED_HINT]
     rows=list(reader)
     if not rows or len(rows)>100:
         raise ValueError('Import between 1 and 100 rows per batch.')
@@ -675,13 +713,16 @@ def import_csv(db,user,csv_text,synthetic,source_ref,dry_run=True):
     seen=set(); will_add=[]; duplicates=[]; dnc_warnings=[]; errors=[]
     for idx,raw in enumerate(rows,start=2):
         norm_row={k.strip().lower():(v or '').strip() for k,v in raw.items() if k}
-        name=norm_row.get('name','')
+        name=_first_alias(norm_row,_CSV_NAME_ALIASES)
         if not name or len(name)>120:
             errors.append(f'Row {idx}: invalid organisation name'); continue
         nkey=identity.normalize_org_name(name)
         if not nkey or nkey in seen:
             duplicates.append({'row':idx,'name':name,'match':'duplicate inside CSV'}); continue
-        row_ref=norm_row.get('source_ref') or source_ref
+        row_ref=_first_alias(norm_row,_CSV_REF_ALIASES) or source_ref
+        if row_ref and not row_ref.lower().startswith(('http://','https://')) and '.' in row_ref and not any(ch.isspace() for ch in row_ref):
+            if row_ref==_first_alias(norm_row,_CSV_REF_ALIASES):
+                row_ref='https://'+row_ref
         if not synthetic:
             pr=urlsplit(row_ref)
             if pr.scheme not in ('http','https') or not pr.hostname or pr.username or pr.password:
@@ -693,7 +734,7 @@ def import_csv(db,user,csv_text,synthetic,source_ref,dry_run=True):
         if matched_dup:
             duplicates.append({'row':idx,'name':name,'match':matched_dup[0]}); continue
         seen.add(nkey)
-        will_add.append({'name':name,'source_ref':row_ref[:250],'note':norm_row.get('note','')[:400]})
+        will_add.append({'name':name,'source_ref':row_ref[:250],'note':_build_csv_note(norm_row)})
     added=0
     if not dry_run and will_add:
         now=int(time.time()); src='Synthetic' if synthetic else 'CSV import'
@@ -703,7 +744,7 @@ def import_csv(db,user,csv_text,synthetic,source_ref,dry_run=True):
                 db.execute('INSERT INTO lead(workspace,id,name,source,created_at) VALUES(?,?,?,?,?)',(ws,lid,item['name'],src,now))
                 added+=1
             identity.audit(db,user,'CSV_IMPORTED',f'{added} organisation(s) from {source_ref}')
-    return {'dry_run':dry_run,'added':added,'will_add':len(will_add),'preview':will_add[:10],'duplicates':duplicates[:20],'dnc_warnings':dnc_warnings[:20],'errors':errors[:20]}
+    return {'dry_run':dry_run,'added':added,'will_add':len(will_add),'preview':will_add[:10],'duplicates':duplicates[:20],'dnc_warnings':dnc_warnings[:20],'errors':errors[:20],'ignored_columns':ignored_columns[:15]}
 
 class _TextExtractor(HTMLParser):
     _SKIP={'script','style','noscript','svg','nav','footer','header'}
@@ -772,3 +813,117 @@ def fetch_public_text(url,*,check_robots=True,opener=None):
     if not cleaned:
         raise ValueError('No readable public text extracted.')
     return {'url':url,'excerpt':cleaned}
+
+class _AuditExtractor(HTMLParser):
+    _SKIP={'script','style','noscript','svg'}
+    def __init__(self):
+        super().__init__(); self._depth=0; self._in_title=False
+        self.title=[]; self.chunks=[]; self.has_viewport=False; self.has_description=False
+        self.contact_href=''
+    def handle_starttag(self,tag,attrs):
+        t=tag.lower(); ad={k.lower():(v or '') for k,v in attrs}
+        if t in self._SKIP: self._depth+=1; return
+        if t=='title': self._in_title=True
+        if t=='meta':
+            nm=ad.get('name','').lower()
+            if nm=='viewport' and ad.get('content','').strip(): self.has_viewport=True
+            if nm=='description' and ad.get('content','').strip(): self.has_description=True
+        if t=='a' and not self.contact_href:
+            href=ad.get('href','').strip()
+            if href and re.search(r'(?:^|/)(?:contact|contact-us|reach-us|enquiry|inquiry)(?:[/?#]|$)',href,re.I):
+                self.contact_href=href
+    def handle_endtag(self,tag):
+        t=tag.lower()
+        if t in self._SKIP and self._depth>0: self._depth-=1
+        if t=='title': self._in_title=False
+    def handle_data(self,data):
+        if self._depth>0: return
+        s=data.strip()
+        if not s: return
+        if self._in_title: self.title.append(s)
+        self.chunks.append(s)
+
+_BOOKING_RE=re.compile(r'\b(?:book\s+(?:an?\s+)?(?:appointment|online|now|demo|visit)|online\s+(?:booking|appointment|order|portal)|patient\s+portal|student\s+portal|reserve\s+now|schedule\s+(?:a\s+)?(?:call|visit|demo))\b',re.I)
+_COPYRIGHT_RE=re.compile(r'(?:©|&copy;|copyright)\s*(?:20\d{2}\s*[-–—]\s*)?(20\d{2})\b',re.I)
+
+def _resolve_same_origin(base_url, href):
+    if not href or href.startswith(('mailto:','tel:','javascript:','#')):
+        return ''
+    bp=urlsplit(base_url)
+    if href.startswith(('http://','https://')):
+        cand=href
+    elif href.startswith('/'):
+        cand=f'{bp.scheme}://{bp.netloc}{href}'
+    else:
+        base_dir=bp.path.rsplit('/',1)[0]
+        cand=f'{bp.scheme}://{bp.netloc}{base_dir}/{href}'
+    cp=urlsplit(cand)
+    if cp.scheme in ('http','https') and cp.netloc.lower()==bp.netloc.lower() and not cp.username and not cp.password:
+        return f'{cp.scheme}://{cp.netloc}{cp.path}'[:200]
+    return ''
+
+def audit_website(url,*,check_robots=True,opener=None):
+    """Run an SSRF-safe, robots.txt-compliant digital gap audit on an official public website."""
+    p=_check_public_host(url)
+    op=opener or OPENER
+    if check_robots:
+        robots_url=f'{p.scheme}://{p.netloc}/robots.txt'
+        try:
+            with op.open(Request(robots_url,headers={'User-Agent':USER_AGENT}),timeout=8) as rr:
+                raw_robots=rr.read(65536).decode('utf-8',errors='ignore')
+        except HTTPError as exc:
+            if exc.code in (404,410): raw_robots=''
+            else: raise ValueError(f'robots.txt check returned HTTP {exc.code}; audit refused.') from exc
+        except Exception as exc:
+            raise ValueError('Could not verify robots.txt; audit refused.') from exc
+        if raw_robots:
+            rp=RobotFileParser(); rp.parse(raw_robots.splitlines())
+            if not rp.can_fetch('LeadProMax',url):
+                raise ValueError('Blocked by site robots.txt policy.')
+    with op.open(Request(url,headers={'User-Agent':USER_AGENT,'Accept':'text/html'}),timeout=10) as resp:
+        ctype=(resp.headers.get('Content-Type') or '').lower()
+        if 'text/html' not in ctype:
+            raise ValueError('Only text/html public pages are supported.')
+        raw=resp.read(200_001)
+        if len(raw)>200_000:
+            raw=raw[:200_000]
+    html_text=raw.decode('utf-8',errors='ignore')
+    parser=_AuditExtractor(); parser.feed(html_text)
+    full_text=' '.join(' '.join(parser.chunks).split())
+    title=_redact_contacts(' '.join(' '.join(parser.title).split()))[:160]
+    excerpt=_redact_contacts(full_text)[:600]
+    is_https=p.scheme=='https'
+    has_booking=bool(_BOOKING_RE.search(full_text))
+    contact_url=_resolve_same_origin(url,parser.contact_href)
+    years=[int(y) for y in _COPYRIGHT_RE.findall(full_text)]
+    current_year=time.gmtime().tm_year
+    copyright_year=max(years) if years and max(years)<=current_year+1 else None
+    gaps=[]; strengths=[]
+    if is_https: strengths.append('HTTPS enabled')
+    else: gaps.append('No HTTPS detected — security & trust upgrade opportunity')
+    if parser.has_viewport: strengths.append('Mobile viewport configured')
+    else: gaps.append('Missing mobile viewport tag — mobile redesign opportunity')
+    if parser.has_description: strengths.append('SEO meta description present')
+    else: gaps.append('Missing meta description — basic SEO gap')
+    if has_booking: strengths.append('Online booking / portal cue detected')
+    else: gaps.append('No online booking or self-service portal cues detected')
+    if contact_url: strengths.append('Public contact page found')
+    else: gaps.append('No obvious /contact page link detected')
+    if copyright_year and copyright_year<=current_year-2:
+        gaps.append(f'Outdated copyright year ({copyright_year}) — site refresh signal')
+    elif copyright_year:
+        strengths.append(f'Recent copyright year ({copyright_year})')
+    return {
+        'url':url,
+        'title':title,
+        'https':is_https,
+        'mobile_viewport':parser.has_viewport,
+        'meta_description':parser.has_description,
+        'has_booking_or_portal':has_booking,
+        'has_contact_page':bool(contact_url),
+        'contact_url':contact_url,
+        'copyright_year':copyright_year,
+        'gaps':gaps,
+        'strengths':strengths,
+        'excerpt':excerpt,
+    }
