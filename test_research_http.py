@@ -43,7 +43,7 @@ class ResearchHTTP(unittest.TestCase):
         st,_,hraw=self.req('/api/health')
         self.assertEqual(st,200)
         hdata=json.loads(hraw)
-        self.assertEqual((hdata['ok'],hdata['version'],hdata['outreach_enabled']),(True,'23.1',False))
+        self.assertEqual((hdata['ok'],hdata['version'],hdata['outreach_enabled']),(True,'24.0',False))
         self.assertNotIn('workspace',hdata)
         for asset in ('/ui/format.js','/ui/charts.js'):
             ast,ahdrs,_=self.req(asset)
@@ -357,7 +357,7 @@ class ResearchHTTP(unittest.TestCase):
             self.assertTrue(len(raw)>500,p)
         st,_,raw=self.req('/api/health')
         hd=json.loads(raw)
-        self.assertEqual((st,hd['version'],hd['schedule']),(200,'23.1','24/7'))
+        self.assertEqual((st,hd['version'],hd['schedule']),(200,'24.0','24/7'))
         self.assertEqual(self.req('/api/osm-search',{'query':'furniture shops in Vijayawada'},e3,ec3)[0],403)
         self.assertIn('Vijayawada',office['research']['cities']['Andhra Pradesh'])
         st,_,raw=self.req('/api/campaign',{'title':'Bad City','sector':'HEALTHCARE','source':'OVERPASS','region':'Andhra Pradesh','city':'Hyderabad','limit_count':5,'approve_public_source':True},c,csrf)

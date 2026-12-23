@@ -86,6 +86,8 @@ MAX_ATTEMPTS=3
 DEFAULT_SERVICES=['Custom software', 'ERP and CRM', 'Mobile applications', 'AI and workflow automation', 'SaaS engineering']
 WDQS='https://query.wikidata.org/sparql'
 OVERPASS='https://overpass-api.de/api/interpreter'
+NOMINATIM='https://nominatim.openstreetmap.org/search'
+_NOMINATIM_CACHE={}
 PUBLIC_SOURCES=('WIKIDATA','OVERPASS')
 USER_AGENT='LeadProMax/1.0 (https://www.momoittechnologies.com; info@momoittechnologies.com)'
 OLLAMA='http://127.0.0.1:11434/api/generate'
@@ -124,6 +126,7 @@ def request_json(url, *, data=None, headers=None, timeout=45, max_bytes=1_000_00
     p=urlsplit(url)
     if not ((url==OLLAMA and data is not None) or
             (p.scheme=='https' and p.netloc=='query.wikidata.org' and p.path=='/sparql' and data is None and not p.fragment) or
+            (p.scheme=='https' and p.netloc=='nominatim.openstreetmap.org' and p.path=='/search' and data is None and not p.fragment) or
             (url==OVERPASS and data is not None and not p.fragment)):
         raise ValueError('Unapproved research endpoint')
     req=Request(url,data=data,headers=headers or {})
@@ -625,8 +628,39 @@ _OSM_LIVE_CATEGORIES = (
     ('Bookshops', ('shop','books'), ('bookshop','bookshops','bookstore','bookstores','books','stationery')),
 )
 
-def parse_osm_live_query(text):
-    """Parse free-text query like 'furniture shops in Vijayawada' into safe OSM tags + city bbox."""
+def resolve_city_bbox(city_query, *, geocode_fn=None):
+    """Resolve any city/town name to a bounded (south, west, north, east) box via free OSM Nominatim."""
+    key=' '.join(re.sub(r'[^a-z0-9\s,]+',' ',str(city_query or '').casefold()).split())[:80]
+    if not key: raise ValueError('Enter a city name.')
+    if key in _NOMINATIM_CACHE:
+        return _NOMINATIM_CACHE[key]
+    if geocode_fn is not None:
+        rows=geocode_fn(key)
+    else:
+        url=NOMINATIM+'?'+urlencode({'q':key,'format':'jsonv2','limit':'1','addressdetails':'1'})
+        rows=request_json(url,headers={'User-Agent':USER_AGENT,'Accept':'application/json'},timeout=15)
+    if not isinstance(rows,list) or not rows:
+        raise ValueError(f'Could not locate city "{city_query}" on OpenStreetMap. Check spelling or include state (e.g. "Proddatur, Andhra Pradesh").')
+    top=rows[0]
+    bb=top.get('boundingbox') or []
+    if len(bb)!=4:
+        raise ValueError(f'No bounding box returned for "{city_query}".')
+    s,n,w,e=float(bb[0]),float(bb[1]),float(bb[2]),float(bb[3])
+    # Clamp wide administrative boxes to max ~0.6 deg span so Overpass stays fast.
+    if n-s>0.6:
+        mid=(s+n)/2; s,n=mid-0.2,mid+0.2
+    if e-w>0.6:
+        mid=(w+e)/2; w,e=mid-0.2,mid+0.2
+    addr=top.get('address') or {}
+    city_name=str(addr.get('city') or addr.get('town') or addr.get('village') or top.get('name') or city_query).strip()[:80]
+    state_name=str(addr.get('state') or addr.get('country') or '').strip()[:80]
+    info={'city':city_name,'region':state_name or 'Worldwide','bbox':(round(s,4),round(w,4),round(n,4),round(e,4))}
+    if len(_NOMINATIM_CACHE)<256:
+        _NOMINATIM_CACHE[key]=info
+    return info
+
+def parse_osm_live_query(text, *, allow_any_city=False, geocode_fn=None):
+    """Parse free-text query like 'furniture shops in Proddatur' into safe OSM tags + city bbox."""
     if not isinstance(text,str) or not text.strip():
         raise ValueError('Type a business type and city, e.g. "furniture shops in Vijayawada".')
     raw=text.strip()[:160]
@@ -638,31 +672,38 @@ def parse_osm_live_query(text):
     if not cat_label:
         supported='furniture shops, hospitals, clinics, dentists, pharmacies, banks, hotels, restaurants, cafes, salons, gyms, supermarkets, electronics, jewellers, clothes, hardware, car showrooms, real estate'
         raise ValueError(f'Unknown business type. Try: {supported}.')
-    region=REGION; city=''
+    region=REGION; city=''; bbox=None
     for alias,(reg,ct) in _NL_CITY_ALIASES.items():
         if re.search(r'\b'+re.escape(alias)+r'\b',low):
-            region,city=reg,ct; break
+            region,city=reg,ct; bbox=OSM_CITIES.get(reg,{}).get(ct); break
     if not city:
         # Check for slight typos after "in <city>" (e.g. kadappa/kadapah -> Kadapa).
-        m_in=re.search(r'\bin\s+([a-z]{4,20})\b',low)
+        m_in=re.search(r'\bin\s+([a-z][a-z\s]{2,40})$',raw.casefold().strip())
         if m_in:
-            token=m_in.group(1)
-            matches=difflib.get_close_matches(token,list(_NL_CITY_ALIASES.keys()),n=1,cutoff=0.78)
-            if matches:
+            token_full=' '.join(re.sub(r'[^a-z\s]+',' ',m_in.group(1)).split())
+            first_tok=token_full.split()[0]
+            matches=difflib.get_close_matches(first_tok,list(_NL_CITY_ALIASES.keys()),n=1,cutoff=0.80)
+            if matches and len(token_full.split())==1:
                 region,city=_NL_CITY_ALIASES[matches[0]]
-            elif token not in {r.casefold().split()[0] for r in REGIONS}:
+                bbox=OSM_CITIES.get(region,{}).get(city)
+            elif allow_any_city:
+                info=resolve_city_bbox(token_full,geocode_fn=geocode_fn)
+                city,region,bbox=info['city'],info['region'],info['bbox']
+            elif first_tok not in {r.casefold().split()[0] for r in REGIONS}:
                 cities_hint='Kadapa, Vijayawada, Visakhapatnam, Tirupati, Guntur, Hyderabad, Bengaluru, Chennai, Mumbai, Pune, Kochi, Ahmedabad'
-                raise ValueError(f'City "{token}" is not in the curated list yet. Try: {cities_hint} — or use Google Places (BYOK) for any city worldwide.')
+                raise ValueError(f'City "{first_tok}" is not in the curated list yet. Try: {cities_hint} — or use Google Places (BYOK) for any city worldwide.')
     if not city:
         cities_hint='Kadapa, Vijayawada, Visakhapatnam, Tirupati, Guntur, Hyderabad, Bengaluru, Chennai, Mumbai, Pune, Kochi, Ahmedabad'
         raise ValueError(f'Include a city name so results stay accurate (never guessed). Example: "{cat_label.lower()} in Kadapa". Supported cities: {cities_hint}.')
-    return {'category':cat_label,'tag_key':tag[0],'tag_val':tag[1],'region':region,'city':city}
+    out={'category':cat_label,'tag_key':tag[0],'tag_val':tag[1],'region':region,'city':city}
+    if bbox: out['bbox']=bbox
+    return out
 
-def make_osm_live_query(tag_key,tag_val,region,city,count=15):
-    bbox=OSM_CITIES.get(region,{}).get(city)
-    if not bbox: raise ValueError('Unsupported city for selected region.')
+def make_osm_live_query(tag_key,tag_val,region,city,count=15,*,bbox=None):
+    box=bbox or OSM_CITIES.get(region,{}).get(city)
+    if not box: raise ValueError('Unsupported city for selected region.')
     count=max(1,min(20,int(count)))
-    s,w,n,e=bbox
+    s,w,n,e=box
     return f'''[out:json][timeout:25];
 (
   node["{tag_key}"="{tag_val}"]["name"]({s},{w},{n},{e});
@@ -670,21 +711,57 @@ def make_osm_live_query(tag_key,tag_val,region,city,count=15):
 );
 out tags {count};'''
 
-def search_osm_live(db,user,query,max_results=10,*,opener_fn=None):
-    """Instant live OpenStreetMap Overpass search (zero API key, preview before import)."""
+def _nominatim_poi_fallback(parsed,max_results,*,poi_fn=None):
+    """Free zero-key Nominatim POI search fallback when public Overpass is busy/502."""
+    q=f"{parsed['category']} in {parsed['city']}, {parsed['region']}"
+    if poi_fn is not None:
+        rows=poi_fn(q)
+    else:
+        url=NOMINATIM+'?'+urlencode({'q':q,'format':'jsonv2','limit':str(max_results),'extratags':'1','addressdetails':'1'})
+        rows=request_json(url,headers={'User-Agent':USER_AGENT,'Accept':'application/json'},timeout=15)
+    elements=[]
+    for row in (rows if isinstance(rows,list) else []):
+        ot=row.get('osm_type'); oid=row.get('osm_id')
+        if ot not in ('node','way','relation') or type(oid) is not int or oid<=0: continue
+        nm=str(row.get('name') or '').strip()
+        if not nm: continue
+        ext=row.get('extratags') or {}
+        addr=row.get('address') or {}
+        tags={'name':nm}
+        for k in ('website','contact:website','opening_hours','operator','healthcare:speciality','beds'):
+            if ext.get(k): tags[k]=ext[k]
+        if addr.get('road'): tags['addr:street']=addr['road']
+        if addr.get('suburb'): tags['addr:suburb']=addr['suburb']
+        if addr.get('city') or addr.get('town'): tags['addr:city']=addr.get('city') or addr.get('town')
+        elements.append({'type':ot,'id':oid,'tags':tags})
+    return {'elements':elements}
+
+def search_osm_live(db,user,query,max_results=10,*,opener_fn=None,geocode_fn=None,poi_fn=None):
+    """Instant live free OpenStreetMap search (any city via Nominatim + Overpass, zero API key)."""
     if user['role'] not in identity.MANAGERS: raise PermissionError()
     if type(max_results) is not int or not 1<=max_results<=20:
         raise ValueError('Choose between 1 and 20 results per search.')
-    parsed=parse_osm_live_query(query)
-    ql=make_osm_live_query(parsed['tag_key'],parsed['tag_val'],parsed['region'],parsed['city'],max_results)
+    parsed=parse_osm_live_query(query,allow_any_city=True,geocode_fn=geocode_fn)
+    ql=make_osm_live_query(parsed['tag_key'],parsed['tag_val'],parsed['region'],parsed['city'],max_results,bbox=parsed.get('bbox'))
+    used_fallback=False
     if opener_fn is not None:
-        payload=opener_fn(ql)
+        try:
+            payload=opener_fn(ql)
+        except Exception:
+            payload=_nominatim_poi_fallback(parsed,max_results,poi_fn=poi_fn)
+            used_fallback=True
     else:
         try:
             payload=request_json(OVERPASS,data=urlencode({'data':ql}).encode('utf-8'),
-                headers={'User-Agent':USER_AGENT,'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},timeout=30)
-        except Exception as exc:
-            raise ValueError('OpenStreetMap Overpass is temporarily busy or unreachable. Wait a moment and retry.') from exc
+                headers={'User-Agent':USER_AGENT,'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},timeout=28)
+        except Exception:
+            try:
+                payload=_nominatim_poi_fallback(parsed,max_results,poi_fn=poi_fn)
+                used_fallback=True
+            except Exception as exc:
+                raise ValueError('Free OpenStreetMap servers are temporarily busy. Wait a moment and retry.') from exc
+    if used_fallback:
+        parsed['fallback']='Nominatim'
     existing=[(identity.normalize_org_name(r['name']),r['name'],r['permission']) for r in db.execute('SELECT name,permission FROM lead WHERE workspace=?',(user['workspace'],))]
     results={}
     for elem in payload.get('elements',[]):

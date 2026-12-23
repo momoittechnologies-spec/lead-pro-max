@@ -496,3 +496,24 @@ class Research(unittest.TestCase):
         # Imported instant-search lead now has a dossier snapshot and queued AI research job.
         self.assertIsNotNone(self.db.execute("SELECT 1 FROM research_input WHERE lead_id='osm:node/555'").fetchone())
         self.assertEqual(self.db.execute("SELECT state FROM job WHERE lead='osm:node/555' AND kind='research'").fetchone()[0],'QUEUED')
+
+    def test_phase24_nominatim_any_city_and_overpass_fallback(self):
+        research._NOMINATIM_CACHE.clear()
+        geo_calls=[]
+        def fake_geo(q):
+            geo_calls.append(q)
+            return [{'boundingbox':['14.70','14.80','78.50','78.60'],'name':'Proddatur','address':{'town':'Proddatur','state':'Andhra Pradesh'}}]
+        def fail_overpass(ql):
+            raise TimeoutError('502')
+        def fake_poi(q):
+            return [{'osm_type':'node','osm_id':901,'name':'Proddatur Furniture Mart','address':{'road':'Main Bazaar','town':'Proddatur'},'extratags':{'website':'https://pfm.example.org'}}]
+        res=research.search_osm_live(self.db,self.manager,'furniture shops in Proddatur',5,opener_fn=fail_overpass,geocode_fn=fake_geo,poi_fn=fake_poi)
+        self.assertEqual(res['parsed']['city'],'Proddatur')
+        self.assertEqual(res['parsed']['region'],'Andhra Pradesh')
+        self.assertEqual(res['parsed']['fallback'],'Nominatim')
+        self.assertEqual(len(res['results']),1)
+        self.assertEqual(res['results'][0]['name'],'Proddatur Furniture Mart')
+        self.assertEqual(res['results'][0]['website'],'https://pfm.example.org')
+        # Second call hits cache (zero extra Nominatim geocode calls).
+        research.search_osm_live(self.db,self.manager,'furniture shops in Proddatur',5,opener_fn=fail_overpass,geocode_fn=fake_geo,poi_fn=fake_poi)
+        self.assertEqual(len(geo_calls),1)
