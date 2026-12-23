@@ -178,8 +178,9 @@ def create_campaign(db,user,title,sector,source,limit_count,region=REGION,query_
     has_ext={r[1] for r in db.execute('PRAGMA table_info(campaign)')}
     with db:
         # One pending discovery per source/workspace limits accidental bulk requests.
-        if db.execute("SELECT 1 FROM campaign WHERE workspace=? AND source=? AND state IN ('QUEUED','RUNNING')",(user['workspace'],source)).fetchone():
-            raise ValueError('A campaign for this source is already pending')
+        pending=db.execute("SELECT title,source,state FROM campaign WHERE workspace=? AND source=? AND state IN ('QUEUED','RUNNING')",(user['workspace'],source)).fetchone()
+        if pending:
+            raise ValueError(f'"{pending["title"]}" is already {pending["state"]} for {pending["source"]}. Scroll to Discovery campaigns to wait for it or delete it.')
         if {'query_offset','include_subclasses','city'}<=has_ext:
             db.execute('INSERT INTO campaign(workspace,id,title,sector,region,city,source,limit_count,profile,created,query_offset,include_subclasses) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
                        (user['workspace'],cid,title,sector,region,city,source,limit_count,json.dumps(profile),int(time.time()),query_offset,int(include_subclasses)))

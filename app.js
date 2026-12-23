@@ -195,15 +195,25 @@ async function runSmartPreview(queryText){
   const tags=el('div',undefined,'smart-preview-tags');
   tags.append(el('span',p.sector_label,'tag ready'),el('span',p.city?p.city+', '+p.region:p.region,'tag'),el('span','Up to '+plural(p.limit_count,'lead'),'tag'),el('span',p.source==='DEMO'?'Sample demo':p.source==='OVERPASS'?'OpenStreetMap (fast bbox)':'Wikidata','tag cross-source'));
   const acts=el('div',undefined,'smart-preview-actions');
-  acts.append(button('Start finding leads',async()=>{
+  const wMode=state?.research?.worker?.mode;
+  const mismatch=p.source!=='DEMO'&&wMode&&wMode!=='live';
+  if(p.source==='OVERPASS'){
+   acts.append(button('Instant search now',()=>openOsmLiveSearch(queryText),'primary'));
+  }
+  acts.append(button(p.source==='OVERPASS'?'Queue for worker':'Start finding leads',async()=>{
    try{
     await api('smart-discover',{query:queryText,confirm:true,approve_public_source:true});
     box.hidden=true;$('smart-input').value='';
     showNotice('Campaign queued: '+p.title+'. Your 24/7 AI worker will process it shortly!');
     await refresh();
    }catch(err){showNotice(err.message,true)}
-  },'primary'),button('Clear',()=>{box.hidden=true;box.replaceChildren()}));
-  box.replaceChildren(el('strong','Ready to launch — review & click once:'),tags,acts);
+  },p.source==='OVERPASS'?'':'primary'),button('Clear',()=>{box.hidden=true;box.replaceChildren()}));
+  const items=[el('strong','Ready to launch — review & click once:'),tags];
+  if(mismatch){
+   items.push(el('p','Note: AI Worker is in "'+wMode+'" mode, so queued public campaigns wait until you switch it to "live" mode. Use "Instant search now" to get results right away.','tag warn'));
+  }
+  items.push(acts);
+  box.replaceChildren(...items);
  }catch(err){box.replaceChildren(el('p',err.message,'error'))}
 }
 $('smart-form').addEventListener('submit',e=>{e.preventDefault();runSmartPreview($('smart-input').value.trim())});
