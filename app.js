@@ -256,6 +256,7 @@ function openPlacesSearch(){
     const tags=el('div',undefined,'service-tags');
     if(item.dnc_match)tags.append(el('span','DNC match: '+item.dnc_match,'tag blocked'));
     else if(item.duplicate_of)tags.append(el('span','Duplicate of: '+item.duplicate_of,'tag warn'));
+    for(const sig of (item.fit_signals||[]))tags.append(el('span',sig,sig==='Website listed'?'tag ready':'tag'));
     body.append(title,el('small',metaParts.join(' · ')||item.address||''));
     if(item.address&&metaParts.length)body.append(el('small',item.address));
     const links=el('div',undefined,'dossier-actions');
@@ -297,7 +298,10 @@ function openOsmLiveSearch(prefill=''){
  openForm('Find new leads (Free · OpenStreetMap)',topItems,async d=>{
   const res=await api('osm-search',{query:d.query,max_results:Number(d.max_results)});
   const list=res.results||[],p=res.parsed||{};
-  const nodes=[el('p',plural(list.length,'organisation')+' found for '+p.category+' in '+p.city+', '+p.region)];
+  const nodes=[
+   el('p',plural(list.length,'organisation')+' found for '+p.category+' in '+p.city+', '+p.region),
+   el('small','Sorted by public IT-readiness signals (website listed, 24/7, beds). Not AI-qualified yet — check items you want to research with Qwen.','muted'),
+  ];
   if(!list.length){
    nodes.push(el('p','No named OpenStreetMap listings found for that query in '+p.city+'. Try another city or configure Google Places (BYOK) in AI Research.','empty'));
   }else{
@@ -314,6 +318,7 @@ function openOsmLiveSearch(prefill=''){
     const tags=el('div',undefined,'service-tags');
     if(item.dnc_match)tags.append(el('span','DNC match: '+item.dnc_match,'tag blocked'));
     else if(item.duplicate_of)tags.append(el('span','Duplicate of: '+item.duplicate_of,'tag warn'));
+    for(const sig of (item.fit_signals||[]))tags.append(el('span',sig,sig==='Website listed'?'tag ready':'tag'));
     const links=el('div',undefined,'dossier-actions');
     if(item.website){const wa=el('a','Website ↗','dossier-link-btn');wa.href=item.website;wa.target='_blank';wa.rel='noopener noreferrer';links.append(wa)}
     if(item.osm_url){const ma=el('a','OpenStreetMap ↗','dossier-link-btn');ma.href=item.osm_url;ma.target='_blank';ma.rel='noopener noreferrer';links.append(ma)}
@@ -340,7 +345,7 @@ function openOsmLiveSearch(prefill=''){
   return {__keepModal:true};
  });
 }
-$('osm-live-btn').onclick=()=>openOsmLiveSearch('');
+$('osm-live-btn').onclick=()=>openOsmLiveSearch($('smart-input').value.trim());
 $('board-find-btn').onclick=()=>openOsmLiveSearch($('search').value.trim());
 $('places-search-btn').onclick=openPlacesSearch;
 $('edit-profile').onclick=()=>{

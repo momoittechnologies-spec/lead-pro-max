@@ -642,13 +642,20 @@ def parse_osm_live_query(text):
     for alias,(reg,ct) in _NL_CITY_ALIASES.items():
         if re.search(r'\b'+re.escape(alias)+r'\b',low):
             region,city=reg,ct; break
-    else:
-        for reg in REGIONS:
-            if reg.casefold() in low:
-                region=reg; break
     if not city:
-        # Default to largest curated hub of selected region for fast reliable Overpass results.
-        city=next(iter(OSM_CITIES[region]))
+        # Check for slight typos after "in <city>" (e.g. kadappa/kadapah -> Kadapa).
+        m_in=re.search(r'\bin\s+([a-z]{4,20})\b',low)
+        if m_in:
+            token=m_in.group(1)
+            matches=difflib.get_close_matches(token,list(_NL_CITY_ALIASES.keys()),n=1,cutoff=0.78)
+            if matches:
+                region,city=_NL_CITY_ALIASES[matches[0]]
+            elif token not in {r.casefold().split()[0] for r in REGIONS}:
+                cities_hint='Kadapa, Vijayawada, Visakhapatnam, Tirupati, Guntur, Hyderabad, Bengaluru, Chennai, Mumbai, Pune, Kochi, Ahmedabad'
+                raise ValueError(f'City "{token}" is not in the curated list yet. Try: {cities_hint} — or use Google Places (BYOK) for any city worldwide.')
+    if not city:
+        cities_hint='Kadapa, Vijayawada, Visakhapatnam, Tirupati, Guntur, Hyderabad, Bengaluru, Chennai, Mumbai, Pune, Kochi, Ahmedabad'
+        raise ValueError(f'Include a city name so results stay accurate (never guessed). Example: "{cat_label.lower()} in Kadapa". Supported cities: {cities_hint}.')
     return {'category':cat_label,'tag_key':tag[0],'tag_val':tag[1],'region':region,'city':city}
 
 def make_osm_live_query(tag_key,tag_val,region,city,count=15):
@@ -703,14 +710,32 @@ def search_osm_live(db,user,query,max_results=10,*,opener_fn=None):
                 if ok and (ok==nkey or difflib.SequenceMatcher(None,nkey,ok).ratio()>=0.86):
                     if perm=='BLOCKED': dnc_match=orig; break
                     if not dup_match: dup_match=orig
+        fit_signals=[]
+        fit_score=0
+        if website:
+            fit_signals.append('Website listed'); fit_score+=40
+        if '24/7' in hours:
+            fit_signals.append('24/7 ops'); fit_score+=20
+        beds=str(tags.get('beds') or '').strip()
+        if beds and beds.isdigit() and int(beds)>0:
+            fit_signals.append(f'{beds} beds'); fit_score+=20
+        op_name=str(tags.get('operator') or '').strip()
+        if op_name:
+            fit_signals.append('Named operator'); fit_score+=10
+        if str(tags.get('addr:street') or '').strip():
+            fit_signals.append('Street listed'); fit_score+=5
+        if str(tags.get('healthcare:speciality') or '').strip():
+            fit_signals.append('Speciality listed'); fit_score+=10
         results[key]={
             'osm_id':key,'name':name,'category':parsed['category'],
             'address':_redact_contacts(area),'hours':_redact_contacts(hours),
             'website':website[:200],'osm_url':f'https://www.openstreetmap.org/{key}',
             'duplicate_of':dup_match,'dnc_match':dnc_match,
+            'fit_signals':fit_signals,'fit_score':fit_score,
         }
         if len(results)>=max_results: break
-    return {'parsed':parsed,'results':list(results.values())}
+    ordered=sorted(results.values(),key=lambda r:(bool(r['dnc_match']),-r['fit_score'],r['name'].casefold()))
+    return {'parsed':parsed,'results':ordered}
 
 def import_osm_selected(db,user,items):
     """Import operator-selected live OpenStreetMap listings as real organisation leads."""

@@ -468,19 +468,28 @@ class Research(unittest.TestCase):
         self.assertEqual((parsed['category'],parsed['tag_key'],parsed['tag_val'],parsed['region'],parsed['city']),('Furniture shops','shop','furniture','Andhra Pradesh','Vijayawada'))
         p2=research.parse_osm_live_query('salons in vizag')
         self.assertEqual((p2['category'],p2['city']),('Salons','Visakhapatnam'))
+        # Typo matches Kadapa cleanly; missing/unknown city never silently defaults to Visakhapatnam.
+        self.assertEqual(research.parse_osm_live_query('hospitals in kadappa')['city'],'Kadapa')
+        with self.assertRaises(ValueError):
+            research.parse_osm_live_query('hospitals')
+        with self.assertRaises(ValueError):
+            research.parse_osm_live_query('hospitals in unknowncity')
         fake_payload={'elements':[
-            {'type':'node','id':555,'tags':{'name':'Royal Furniture House','addr:street':'Eluru Road','opening_hours':'10:00-20:00','website':'https://royalfurn.example.org','phone':'9876543210'}},
+            {'type':'node','id':554,'tags':{'name':'Basic Walkin Clinic'}},
+            {'type':'node','id':555,'tags':{'name':'Royal Furniture House','addr:street':'Eluru Road','opening_hours':'24/7','website':'https://royalfurn.example.org','phone':'9876543210'}},
             {'type':'node','id':556,'tags':{'name':'Orchid Retails Pvt Ltd'}},
         ]}
         with self.db:
             self.db.execute("UPDATE lead SET permission='BLOCKED' WHERE id='1'")  # Orchid Retail
         res=research.search_osm_live(self.db,self.manager,'furniture shops in Vijayawada',5,opener_fn=lambda ql:fake_payload)
-        self.assertEqual(len(res['results']),2)
+        self.assertEqual(len(res['results']),3)
+        # Higher IT-readiness listing sorts FIRST, DNC sorts LAST.
         self.assertEqual(res['results'][0]['name'],'Royal Furniture House')
+        self.assertIn('Website listed',res['results'][0]['fit_signals'])
         self.assertEqual(res['results'][0]['website'],'https://royalfurn.example.org')
-        self.assertEqual(res['results'][1]['dnc_match'],'Orchid Retail')
+        self.assertEqual(res['results'][-1]['dnc_match'],'Orchid Retail')
         imp=research.import_osm_selected(self.db,self.manager,res['results'])
-        self.assertEqual(imp['added'],1)
+        self.assertEqual(imp['added'],2)
         self.assertEqual(imp['skipped_dnc'],['Orchid Retails Pvt Ltd'])
         row=self.db.execute("SELECT name,source FROM lead WHERE id='osm:node/555'").fetchone()
         self.assertEqual((row['name'],row['source']),('Royal Furniture House','OpenStreetMap'))
