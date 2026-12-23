@@ -493,3 +493,6 @@ class Research(unittest.TestCase):
         self.assertEqual(imp['skipped_dnc'],['Orchid Retails Pvt Ltd'])
         row=self.db.execute("SELECT name,source FROM lead WHERE id='osm:node/555'").fetchone()
         self.assertEqual((row['name'],row['source']),('Royal Furniture House','OpenStreetMap'))
+        # Imported instant-search lead now has a dossier snapshot and queued AI research job.
+        self.assertIsNotNone(self.db.execute("SELECT 1 FROM research_input WHERE lead_id='osm:node/555'").fetchone())
+        self.assertEqual(self.db.execute("SELECT state FROM job WHERE lead='osm:node/555' AND kind='research'").fetchone()[0],'QUEUED')

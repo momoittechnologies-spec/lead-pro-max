@@ -738,34 +738,65 @@ def search_osm_live(db,user,query,max_results=10,*,opener_fn=None):
     return {'parsed':parsed,'results':ordered}
 
 def import_osm_selected(db,user,items):
-    """Import operator-selected live OpenStreetMap listings as real organisation leads."""
+    """Import operator-selected live OpenStreetMap listings with dossier snapshot & queued AI job."""
     if user['role'] not in identity.MANAGERS: raise PermissionError()
     if not isinstance(items,list) or not 1<=len(items)<=20:
         raise ValueError('Select between 1 and 20 organisations to import.')
     ws=user['workspace']
+    profile=get_profile(db,ws)
     existing=[(identity.normalize_org_name(r['name']),r['name'],r['permission']) for r in db.execute('SELECT name,permission FROM lead WHERE workspace=?',(ws,))]
     now=int(time.time()); added=0; skipped_dnc=[]; skipped_dup=[]
+    to_insert=[]
+    for item in items:
+        if not isinstance(item,dict): continue
+        oid=str(item.get('osm_id') or '').strip()
+        name=str(item.get('name') or '').strip()[:120]
+        if not re.fullmatch(r'(?:node|way|relation)/[1-9][0-9]*',oid) or not name: continue
+        nkey=identity.normalize_org_name(name)
+        if not nkey: continue
+        if any(perm=='BLOCKED' and ok and (ok==nkey or difflib.SequenceMatcher(None,nkey,ok).ratio()>=0.86) for ok,_,perm in existing):
+            skipped_dnc.append(name); continue
+        if any(perm!='BLOCKED' and ok and (ok==nkey or difflib.SequenceMatcher(None,nkey,ok).ratio()>=0.86) for ok,_,perm in existing):
+            skipped_dup.append(name); continue
+        existing.append((nkey,name,'UNKNOWN'))
+        to_insert.append((oid,name,item))
+    if not to_insert:
+        return {'added':0,'skipped_dnc':skipped_dnc,'skipped_dup':skipped_dup}
     with db:
-        for item in items:
-            if not isinstance(item,dict): continue
-            oid=str(item.get('osm_id') or '').strip()
-            name=str(item.get('name') or '').strip()[:120]
-            if not re.fullmatch(r'(?:node|way|relation)/[1-9][0-9]*',oid) or not name: continue
-            nkey=identity.normalize_org_name(name)
-            if not nkey: continue
-            if any(perm=='BLOCKED' and ok and (ok==nkey or difflib.SequenceMatcher(None,nkey,ok).ratio()>=0.86) for ok,_,perm in existing):
-                skipped_dnc.append(name); continue
-            if any(perm!='BLOCKED' and ok and (ok==nkey or difflib.SequenceMatcher(None,nkey,ok).ratio()>=0.86) for ok,_,perm in existing):
-                skipped_dup.append(name); continue
+        cid=None
+        if profile:
+            first_cat=str(to_insert[0][2].get('category') or 'Organisations').strip()[:40]
+            cid='osm-live-'+uuid.uuid4().hex[:12]
+            db.execute(
+                "INSERT INTO campaign(workspace,id,title,sector,region,city,source,limit_count,profile,created,state,found,added,message) VALUES(?,?,?,?,?,?,'OVERPASS',?,?,?,'DONE',?,?,?)",
+                (ws,cid,f'Instant search · {first_cat}'[:100],'HEALTHCARE',REGION,'',len(to_insert),json.dumps(profile),now,len(to_insert),len(to_insert),'Imported via Instant free search'),
+            )
+        for oid,name,item in to_insert:
             lid='osm:'+oid
             cur=db.execute('INSERT OR IGNORE INTO lead(workspace,id,name,source,created_at) VALUES(?,?,?,?,?)',(ws,lid,name,'OpenStreetMap',now))
             if not cur.rowcount:
                 skipped_dup.append(name); continue
-            meta=[x for x in (str(item.get('category') or '').strip()[:60],_redact_contacts(str(item.get('address') or '').strip())[:100]) if x]
+            cat=str(item.get('category') or 'Organisation').strip()[:60]
+            addr=_redact_contacts(str(item.get('address') or '').strip())[:100]
+            hours=_redact_contacts(str(item.get('hours') or '').strip())[:60]
             web=str(item.get('website') or '').strip()[:180]
-            if web and web.startswith(('http://','https://')): meta.append('Website: '+web)
+            if not web.startswith(('http://','https://')): web=''
+            parts=[f'OpenStreetMap label: {name}. Category: {cat}.']
+            if addr: parts.append(f'Area: {addr}.')
+            if hours: parts.append(f'Hours: {hours}.')
+            if web: parts.append(f'Listed website (not checked): {web}.')
+            ev=' '.join(parts)
+            osm_url=f'https://www.openstreetmap.org/{oid}'
+            if cid:
+                db.execute(
+                    "INSERT OR IGNORE INTO research_input(workspace,lead_id,campaign_id,source_url,evidence,collected,profile,source) VALUES(?,?,?,?,?,?,?,'OVERPASS')",
+                    (ws,lid,cid,osm_url,ev,now,json.dumps(profile)),
+                )
+                db.execute("INSERT OR IGNORE INTO job(workspace,lead,kind) VALUES(?,?,'research')",(ws,lid))
+            meta=[x for x in (cat,addr) if x]
+            if web: meta.append('Website: '+web)
             identity.audit(db,user,'LEAD_ADDED',f"{name} (OpenStreetMap)"+(' · '+' · '.join(meta) if meta else '')[:420],lid)
-            existing.append((nkey,name,'UNKNOWN')); added+=1
+            added+=1
     return {'added':added,'skipped_dnc':skipped_dnc,'skipped_dup':skipped_dup}
 
 def manual_lead(db,user,name,synthetic,source_ref,evidence):
